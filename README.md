@@ -19,3 +19,17 @@ On a Windows 11 24H2 machine with a precision touchpad, launch the clock and cov
 Serve this folder from a local static server and open `index.html` for the manager or `desktop.html` for the desktop simulation. The previews share visibility settings, show live clocks and the Lagos date, and simulate media controls and Show Desktop.
 
 The Tauri manager, local MCP server, and native Now Playing widget are planned. See [RESEARCH.md](RESEARCH.md) for the architecture and shell research.
+
+
+## Installer and signed updates
+
+The per-user NSIS installer asks any running DeskTiles host to exit, waits for it to stop, installs into `%LOCALAPPDATA%\Programs\DeskTiles`, and opens the manager. It creates a Start menu shortcut and keeps the existing widget layout and visibility settings. In the manager, **Check for updates** shows the current version and update status. **Install update** downloads and verifies the installer before launch.
+
+For a signed release, set the GitHub repository variable `DESKTILES_UPDATE_PUBLIC_KEY` to the base64 line from the project's Minisign public key, then build with the Windows workflow. Keep the private key outside the repository. Authenticode-sign and timestamp the installer using the project's Windows code-signing certificate, then create the detached Minisign signature over that final installer:
+
+```powershell
+signtool sign /sha1 <certificate-thumbprint> /fd SHA256 /tr <timestamp-url> /td SHA256 DeskTiles-Windows-x64-Setup.exe
+minisign -S -s <private-key-path> -m DeskTiles-Windows-x64-Setup.exe -t "DeskTiles 0.0.1-alpha.3"
+```
+
+Attach the installer and `DeskTiles-Windows-x64-Setup.exe.minisig` to the matching `v0.0.1-alpha.3` GitHub release. For future versions, update both the tag and the trusted comment. Authenticode identifies the publisher to Windows. The separate Minisign signature is what DeskTiles verifies before running an update. Builds without a configured public key can check for updates and cannot launch an update installer.

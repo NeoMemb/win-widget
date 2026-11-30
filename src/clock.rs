@@ -466,7 +466,7 @@ pub fn draw_text(dc: HDC, x: i32, y: i32, size: i32, color: COLORREF, text: &str
             CLIP_DEFAULT_PRECIS as u32,
             CLEARTYPE_QUALITY as u32,
             DEFAULT_PITCH as u32,
-            w!("Segoe UI"),
+            w!("Segoe UI Variable Text"),
         );
         let old_font = if font.is_null() {
             null_mut()
