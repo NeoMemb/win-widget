@@ -1,5 +1,8 @@
 Unicode true
 !include "WinMessages.nsh"
+!ifndef DESKTILES_BINARY
+  !define DESKTILES_BINARY "..\target\release\desktiles.exe"
+!endif
 Name "DeskTiles"
 OutFile "DeskTiles-Windows-x64-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\DeskTiles"
@@ -40,7 +43,7 @@ Section "Install"
   install_files:
   SetOutPath "$INSTDIR"
   ClearErrors
-  File "..\target\release\desktiles.exe"
+  File "${DESKTILES_BINARY}"
   IfErrors busy
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\DeskTiles.lnk" "$INSTDIR\desktiles.exe" "" "$INSTDIR\desktiles.exe" 0

@@ -27,11 +27,14 @@ The Tauri manager, local MCP server, and native Now Playing widget are planned. 
 
 The per-user NSIS installer asks any running DeskTiles host to exit, waits for it to stop, installs into `%LOCALAPPDATA%\Programs\DeskTiles`, and opens the manager. It creates a Start menu shortcut and keeps the existing widget layout and visibility settings. In the manager, **Check for updates** shows the current version and update status. **Install update** downloads and verifies the installer before launch.
 
-For a signed release, set the GitHub repository variable `DESKTILES_UPDATE_PUBLIC_KEY` to the base64 line from the project's Minisign public key, then build with the Windows workflow. Keep the private key outside the repository. Authenticode-sign and timestamp the installer using the project's Windows code-signing certificate, then create the detached Minisign signature over that final installer:
+CI checks the Windows executable and installer builds. Signed releases are prepared on a Windows signing machine with the Windows SDK, NSIS, Minisign, and the project’s code-signing certificate. Keep the signing keys outside the checkout.
 
 ```powershell
-signtool sign /sha1 <certificate-thumbprint> /fd SHA256 /tr <timestamp-url> /td SHA256 DeskTiles-Windows-x64-Setup.exe
-minisign -S -s <private-key-path> -m DeskTiles-Windows-x64-Setup.exe -t "DeskTiles 0.0.1-alpha.3"
+.\scripts\Build-SignedRelease.ps1 -CertificateThumbprint <thumbprint> -TimestampUrl <RFC3161-URL> -UpdatePublicKey <public-key-file> -UpdatePrivateKey <private-key-file>
 ```
 
-Attach the installer and `DeskTiles-Windows-x64-Setup.exe.minisig` to the matching `v0.0.1-alpha.3` GitHub release. For future versions, update both the tag and the trusted comment. Authenticode identifies the publisher to Windows. The separate Minisign signature is what DeskTiles verifies before running an update. Builds without a configured public key can check for updates and cannot launch an update installer.
+The script embeds the Minisign public key, signs and timestamps the app before packaging, then signs and verifies the installer. It signs the final installer with Minisign and verifies that signature against the same public key. The verified release files go under `target/signed/v<version>`. Attach the installer and its `.minisig` file to the matching GitHub release after validation. Authenticode identifies the publisher to Windows. Minisign authenticates the update payload to DeskTiles.
+
+### Alpha 3 test installer
+
+Microsoft Defender reported a Trojan detection against the unsigned Alpha 3 setup artifact from Windows build `46515730766`. The detection name and cause remain unconfirmed. Keep the flagged installer unopened. The setup executable’s SHA-256 is `865f3f45234c91e520e220a4e36901fce766b8a6f93856dc869af7b8876a1713` for [Microsoft file analysis](https://www.microsoft.com/en-us/wdsi/filesubmission). A valid signature identifies the publisher and preserves integrity. Defender still evaluates the file independently.

@@ -25,13 +25,14 @@ jobs:
         env:
           DESKTILES_UPDATE_PUBLIC_KEY: ${{ vars.DESKTILES_UPDATE_PUBLIC_KEY }}
         run: cargo +stable build --locked --release
-      - uses: actions/upload-artifact@v7
-        with:
-          name: DeskTiles-Windows-x64
-          path: target/release/desktiles.exe
-          if-no-files-found: error
       - name: Build per-user installer
         run: |
+          $tokens = $null
+          $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path scripts/Build-SignedRelease.ps1).Path, [ref]$tokens, [ref]$parseErrors
+          ) | Out-Null
+          if ($parseErrors) { throw ($parseErrors | Out-String) }
           $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (!(Test-Path $compiler)) {
             choco install nsis --version 3.11 -y --no-progress
@@ -39,8 +40,3 @@ jobs:
           }
           & $compiler installer/DeskTiles.nsi
           exit $LASTEXITCODE
-      - uses: actions/upload-artifact@v7
-        with:
-          name: DeskTiles-Windows-x64-Setup
-          path: installer/DeskTiles-Windows-x64-Setup.exe
-          if-no-files-found: error
