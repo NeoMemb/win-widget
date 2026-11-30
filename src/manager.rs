@@ -7,13 +7,16 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
-use crate::clock::{LABELS, draw_text, toggle_widget, visibility};
+use crate::clock::{
+    LABELS, draw_text, layout_locked, toggle_layout_lock, toggle_widget, visibility,
+};
 use crate::icons::{app_icon, draw_widget_icon};
 
 const CLASS: windows_sys::core::PCWSTR = w!("DeskTilesManager");
 const SHOW_MANAGER: u32 = WM_APP + 1;
 const CLOSE: usize = 4;
 const EXIT: usize = 5;
+const LOCK: usize = 6;
 
 pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
     unsafe {
@@ -37,7 +40,7 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             432,
-            385,
+            428,
             null_mut(),
             null_mut(),
             instance,
@@ -63,6 +66,12 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
                 3,
                 w!("BUTTON"),
                 LABELS[2],
+                WS_TABSTOP | BS_AUTOCHECKBOX as u32,
+            ),
+            (
+                LOCK,
+                w!("BUTTON"),
+                w!("Lock widget layout"),
                 WS_TABSTOP | BS_AUTOCHECKBOX as u32,
             ),
             (CLOSE, w!("BUTTON"), w!("Close"), WS_TABSTOP),
@@ -100,7 +109,7 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
             0,
             0,
             432 * dpi / 96,
-            385 * dpi / 96,
+            428 * dpi / 96,
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
         );
         let small_icon = app_icon(16);
@@ -141,6 +150,15 @@ pub fn show(window: HWND) {
 }
 
 pub fn sync(window: HWND) {
+    unsafe {
+        SendDlgItemMessageW(
+            window,
+            LOCK as i32,
+            BM_SETCHECK,
+            usize::from(layout_locked()),
+            0,
+        )
+    };
     let mask = visibility();
     for index in 0..LABELS.len() {
         let checked = usize::from(mask & (1 << index) != 0);
@@ -155,8 +173,9 @@ fn layout(window: HWND) {
         (1, 76, 83, 300, 24),
         (2, 76, 153, 300, 24),
         (3, 76, 223, 300, 24),
-        (CLOSE, 188, 299, 90, 30),
-        (EXIT, 288, 299, 118, 30),
+        (LOCK, 24, 294, 370, 26),
+        (CLOSE, 188, 342, 90, 30),
+        (EXIT, 288, 342, 118, 30),
     ] {
         unsafe {
             MoveWindow(
@@ -203,6 +222,7 @@ unsafe extern "system" fn window_proc(
             CLOSE => {
                 unsafe { ShowWindow(window, SW_HIDE) };
             }
+            LOCK => toggle_layout_lock(),
             EXIT => unsafe { PostQuitMessage(0) },
             _ => {}
         },

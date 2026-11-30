@@ -1,6 +1,6 @@
 # DeskTiles
 
-DeskTiles is a Windows desktop widget project. The native host runs the Lagos clock, Toronto clock, and Lagos date in the signed-in Windows session. They start in the top-right corner of the primary display. Launching DeskTiles opens a native manager with visibility checkboxes. **Close** leaves the widgets running. Reopen the manager by launching DeskTiles again or choosing **Open DeskTiles** from a widget’s right-click menu. **Exit DeskTiles** closes the manager and widgets. Visibility is saved for the next launch.
+DeskTiles is a Windows desktop widget project. The native host runs the Lagos clock, Toronto clock, and Lagos date in the signed-in Windows session. They start in the top-right corner of the primary display. Launching DeskTiles opens a native manager with visibility checkboxes. **Close** leaves the widgets running. Reopen the manager by launching DeskTiles again or choosing **Open DeskTiles** from a widget’s right-click menu. **Exit DeskTiles** closes the manager and widgets. Visibility is saved for the next launch. Clear **Lock widget layout** in the manager or choose **Unlock layout** from a widget’s right-click menu. Drag a tile to move it, then lock the layout to keep it in place. Positions and the lock setting are saved across launches.
 
 ## Download and build
 

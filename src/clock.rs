@@ -13,18 +13,43 @@ use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, GetCapture, ReleaseCapture, SetCapture, VK_LBUTTON,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
 const EXIT: usize = 10;
 const MANAGE: usize = 11;
 const TIMER: usize = 1;
+const TOGGLE_LOCK: usize = 12;
+const TILE_SIZE: i32 = 176;
+
+#[derive(Clone, Copy)]
+struct Layout {
+    locked: bool,
+    positions: [Option<POINT>; 3],
+}
+
+const DEFAULT_LAYOUT: Layout = Layout {
+    locked: true,
+    positions: [None; 3],
+};
+
+#[derive(Clone, Copy)]
+struct Drag {
+    window: HWND,
+    cursor: POINT,
+    origin: POINT,
+}
 pub const LABELS: [windows_sys::core::PCWSTR; 3] =
     [w!("Lagos clock"), w!("Toronto clock"), w!("Lagos date")];
 
 thread_local! {
     static WINDOWS: Cell<[HWND; 3]> = const { Cell::new([null_mut(); 3]) };
     static MANAGER: Cell<HWND> = const { Cell::new(null_mut()) };
+    static LAYOUT: Cell<Layout> = const { Cell::new(DEFAULT_LAYOUT) };
+    static DRAG: Cell<Option<Drag>> = const { Cell::new(None) };
     static VISIBLE: Cell<u8> = const { Cell::new(0b111) };
 }
 
@@ -95,6 +120,7 @@ fn run_widgets() -> io::Result<()> {
 
         WINDOWS.set(windows);
         VISIBLE.set(load_visibility());
+        LAYOUT.set(load_layout());
         for (index, window) in windows.into_iter().enumerate() {
             position_widget(window, index);
         }
@@ -142,6 +168,13 @@ unsafe extern "system" fn window_proc(
 ) -> LRESULT {
     match message {
         WM_TIMER if wparam == TIMER => {
+            if let Some(drag) = DRAG.get() {
+                if unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } < 0 {
+                    move_drag(drag.window);
+                } else {
+                    finish_drag(drag.window);
+                }
+            }
             update_desktop();
             for widget in WINDOWS.get() {
                 if unsafe { IsWindowVisible(widget) } != 0 {
@@ -149,9 +182,38 @@ unsafe extern "system" fn window_proc(
                 }
             }
         }
-        WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
             if let Some(index) = widget_index(window) {
                 position_widget(window, index);
+            }
+        }
+        WM_DPICHANGED => unsafe {
+            let bounds = &*(lparam as *const RECT);
+            let size = TILE_SIZE * (wparam as u16) as i32 / 96;
+            SetWindowPos(
+                window,
+                null_mut(),
+                bounds.left,
+                bounds.top,
+                size,
+                size,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+            round_window(window);
+        },
+        WM_SETCURSOR if !layout_locked() => {
+            unsafe { SetCursor(LoadCursorW(null_mut(), IDC_SIZEALL)) };
+            return 1;
+        }
+        WM_LBUTTONDOWN if !layout_locked() => start_drag(window),
+        WM_MOUSEMOVE => move_drag(window),
+        WM_LBUTTONUP => finish_drag(window),
+        WM_CAPTURECHANGED => {
+            if DRAG.get().is_some_and(|drag| drag.window == window) {
+                DRAG.set(None);
+                if let Some(index) = widget_index(window) {
+                    position_widget(window, index);
+                }
             }
         }
         WM_PAINT => paint_widget(window),
@@ -167,23 +229,120 @@ fn widget_index(window: HWND) -> Option<usize> {
     WINDOWS.get().iter().position(|&widget| widget == window)
 }
 
-fn position_widget(window: HWND, index: usize) {
+fn work_area(point: POINT) -> RECT {
     unsafe {
-        let mut work_area = RECT::default();
-        if SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work_area as *mut RECT).cast(), 0) == 0 {
-            return;
+        let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(monitor, &mut info);
+        info.rcWork
+    }
+}
+
+fn place_widget(window: HWND, point: POINT, area: RECT) {
+    let size = unsafe { GetDpiForWindow(window) }.max(96) as i32 * TILE_SIZE / 96;
+    let x = point.x.clamp(area.left, (area.right - size).max(area.left));
+    let y = point.y.clamp(area.top, (area.bottom - size).max(area.top));
+    unsafe {
+        let mut bounds = RECT::default();
+        GetWindowRect(window, &mut bounds);
+        let resize = bounds.right - bounds.left != size || bounds.bottom - bounds.top != size;
+        let flags = SWP_NOACTIVATE | SWP_NOZORDER;
+        if resize {
+            SetWindowPos(window, null_mut(), x, y, size, size, flags);
+            round_window(window);
+        } else if bounds.left != x || bounds.top != y {
+            SetWindowPos(window, null_mut(), x, y, 0, 0, flags | SWP_NOSIZE);
         }
-        let dpi = GetDpiForWindow(window).max(96) as i32;
-        let scale = |pixels| pixels * dpi / 96;
-        SetWindowPos(
-            window,
-            null_mut(),
-            work_area.right - scale(288),
-            work_area.top + scale(32 + index as i32 * 124),
-            scale(256),
-            scale(112),
-            SWP_NOACTIVATE | SWP_NOZORDER,
+    }
+}
+
+fn position_widget(window: HWND, index: usize) {
+    let size = unsafe { GetDpiForWindow(window) }.max(96) as i32 * TILE_SIZE / 96;
+    let saved = LAYOUT.get().positions[index];
+    let area = work_area(saved.unwrap_or_default());
+    let columns = ((area.bottom - area.top - 24) / (size + 12)).max(1);
+    let slot = index as i32;
+    let point = saved.unwrap_or(POINT {
+        x: area.right - size - 24 - (slot / columns) * (size + 12),
+        y: area.top + 24 + (slot % columns) * (size + 12),
+    });
+    place_widget(window, point, area);
+}
+
+fn round_window(window: HWND) {
+    unsafe {
+        let mut bounds = RECT::default();
+        GetClientRect(window, &mut bounds);
+        let diameter = 32 * GetDpiForWindow(window).max(96) as i32 / 96;
+        let region = CreateRoundRectRgn(
+            0,
+            0,
+            bounds.right + 1,
+            bounds.bottom + 1,
+            diameter,
+            diameter,
         );
+        if !region.is_null() && SetWindowRgn(window, region, 1) == 0 {
+            DeleteObject(region);
+        }
+    }
+}
+
+fn start_drag(window: HWND) {
+    unsafe {
+        let mut cursor = POINT::default();
+        let mut bounds = RECT::default();
+        if GetCursorPos(&mut cursor) != 0 && GetWindowRect(window, &mut bounds) != 0 {
+            SetCapture(window);
+            if GetCapture() == window {
+                DRAG.set(Some(Drag {
+                    window,
+                    cursor,
+                    origin: POINT {
+                        x: bounds.left,
+                        y: bounds.top,
+                    },
+                }));
+            }
+        }
+    }
+}
+
+fn move_drag(window: HWND) {
+    if let Some(drag) = DRAG.get().filter(|drag| drag.window == window) {
+        let mut cursor = POINT::default();
+        if unsafe { GetCursorPos(&mut cursor) } != 0 {
+            let point = POINT {
+                x: drag.origin.x + cursor.x - drag.cursor.x,
+                y: drag.origin.y + cursor.y - drag.cursor.y,
+            };
+            place_widget(window, point, work_area(cursor));
+        }
+    }
+}
+
+fn finish_drag(window: HWND) {
+    if !DRAG.get().is_some_and(|drag| drag.window == window) {
+        return;
+    }
+    move_drag(window);
+    DRAG.set(None);
+    unsafe { ReleaseCapture() };
+    if let Some(index) = widget_index(window) {
+        let mut bounds = RECT::default();
+        if unsafe { GetWindowRect(window, &mut bounds) } != 0 {
+            let mut layout = LAYOUT.get();
+            layout.positions[index] = Some(POINT {
+                x: bounds.left,
+                y: bounds.top,
+            });
+            if !save_layout(layout) {
+                position_widget(window, index);
+            }
+        }
     }
 }
 
@@ -259,33 +418,33 @@ fn paint_widget(window: HWND) {
                 (
                     format!("TORONTO  ·  {}", time.format("%Z")),
                     time.format("%H:%M:%S").to_string(),
-                    40,
+                    31,
                 )
             }
             Some(2) => {
                 let time = now.with_timezone(&Lagos);
                 (
                     time.format("%A  ·  LAGOS").to_string(),
-                    time.format("%d %B %Y").to_string(),
-                    25,
+                    time.format("%d %b %Y").to_string(),
+                    20,
                 )
             }
             _ => (
                 "LAGOS  ·  WAT".into(),
                 now.with_timezone(&Lagos).format("%H:%M:%S").to_string(),
-                40,
+                31,
             ),
         };
         crate::icons::draw_widget_icon(
             dc,
             widget_index(window).unwrap_or(0),
             scale(18),
-            scale(13),
-            scale(19),
+            scale(18),
+            scale(27),
             0x00fa_d8aa,
         );
-        draw_text(dc, scale(46), scale(14), scale(14), 0x00fa_d8aa, &label);
-        draw_text(dc, scale(18), scale(40), scale(size), 0x00ff_ffff, &value);
+        draw_text(dc, scale(18), scale(58), scale(14), 0x00fa_d8aa, &label);
+        draw_text(dc, scale(18), scale(87), scale(size), 0x00ff_ffff, &value);
         EndPaint(window, &paint);
     }
 }
@@ -340,6 +499,12 @@ fn show_menu(window: HWND) {
             AppendMenuW(menu, MF_STRING | flags, index + 1, label);
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        let lock_label = if layout_locked() {
+            w!("Unlock layout")
+        } else {
+            w!("Lock layout")
+        };
+        AppendMenuW(menu, MF_STRING, TOGGLE_LOCK, lock_label);
         AppendMenuW(menu, MF_STRING, MANAGE, w!("Open DeskTiles"));
         AppendMenuW(menu, MF_STRING, EXIT, w!("Exit DeskTiles"));
         let mut point = POINT::default();
@@ -357,6 +522,7 @@ fn show_menu(window: HWND) {
                 EXIT => {
                     PostMessageW(window, WM_CLOSE, 0, 0);
                 }
+                TOGGLE_LOCK => toggle_layout_lock(),
                 MANAGE => crate::manager::show(MANAGER.get()),
                 item @ 1..=3 => toggle_widget(item - 1),
                 _ => {}
@@ -382,17 +548,15 @@ pub fn toggle_widget(index: usize) {
     crate::manager::sync(MANAGER.get());
 }
 
-fn visibility_path() -> io::Result<std::path::PathBuf> {
+fn settings_path(name: &str) -> io::Result<std::path::PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA")
         .filter(|value| !value.is_empty())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is unavailable"))?;
-    Ok(std::path::PathBuf::from(local)
-        .join("DeskTiles")
-        .join("visibility"))
+    Ok(std::path::PathBuf::from(local).join("DeskTiles").join(name))
 }
 
 fn load_visibility() -> u8 {
-    visibility_path()
+    settings_path("visibility")
         .and_then(std::fs::read)
         .ok()
         .and_then(|bytes| match bytes.as_slice() {
@@ -403,10 +567,74 @@ fn load_visibility() -> u8 {
 }
 
 fn save_visibility(mask: u8) -> io::Result<()> {
-    let path = visibility_path()?;
-    let directory = path.parent().expect("visibility path has a parent");
+    write_setting("visibility", &[mask])
+}
+
+fn write_setting(name: &str, data: &[u8]) -> io::Result<()> {
+    let path = settings_path(name)?;
+    let directory = path.parent().expect("settings path has a parent");
     std::fs::create_dir_all(directory)?;
-    let temporary = directory.join("visibility.tmp");
-    std::fs::write(&temporary, [mask])?;
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, data)?;
     std::fs::rename(temporary, path)
+}
+
+pub fn layout_locked() -> bool {
+    LAYOUT.get().locked
+}
+
+pub fn toggle_layout_lock() {
+    if let Some(drag) = DRAG.get() {
+        finish_drag(drag.window);
+    }
+    let mut layout = LAYOUT.get();
+    layout.locked = !layout.locked;
+    save_layout(layout);
+    crate::manager::sync(MANAGER.get());
+}
+
+fn load_layout() -> Layout {
+    let Ok(raw) = settings_path("layout").and_then(std::fs::read_to_string) else {
+        return DEFAULT_LAYOUT;
+    };
+    let mut lines = raw.lines();
+    let locked = match lines.next() {
+        Some("locked") => true,
+        Some("unlocked") => false,
+        _ => return DEFAULT_LAYOUT,
+    };
+    let positions = std::array::from_fn(|_| {
+        let (x, y) = lines.next()?.split_once(',')?;
+        Some(POINT {
+            x: x.parse().ok()?,
+            y: y.parse().ok()?,
+        })
+    });
+    Layout { locked, positions }
+}
+
+fn save_layout(layout: Layout) -> bool {
+    use std::fmt::Write;
+    let mut data = if layout.locked {
+        String::from("locked\n")
+    } else {
+        String::from("unlocked\n")
+    };
+    for position in layout.positions {
+        if let Some(point) = position {
+            let _ = writeln!(data, "{},{}", point.x, point.y);
+        } else {
+            data.push_str("-\n");
+        }
+    }
+    match write_setting("layout", data.as_bytes()) {
+        Ok(()) => {
+            LAYOUT.set(layout);
+            true
+        }
+        Err(error) => {
+            show_error("Could not save the desktop layout.", &error);
+            false
+        }
+    }
 }
