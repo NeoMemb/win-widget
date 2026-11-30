@@ -20,22 +20,24 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
 use crate::appearance::{self, Appearance, OPACITIES};
+use crate::media;
 
 const EXIT: usize = 10;
 const MANAGE: usize = 11;
 const TIMER: usize = 1;
 const TOGGLE_LOCK: usize = 12;
 const TILE_SIZE: i32 = 176;
+pub const WIDGET_COUNT: usize = 4;
 
 #[derive(Clone, Copy)]
 struct Layout {
     locked: bool,
-    positions: [Option<POINT>; 3],
+    positions: [Option<POINT>; WIDGET_COUNT],
 }
 
 const DEFAULT_LAYOUT: Layout = Layout {
     locked: true,
-    positions: [None; 3],
+    positions: [None; WIDGET_COUNT],
 };
 
 #[derive(Clone, Copy)]
@@ -44,11 +46,15 @@ struct Drag {
     cursor: POINT,
     origin: POINT,
 }
-pub const LABELS: [windows_sys::core::PCWSTR; 3] =
-    [w!("Lagos clock"), w!("Toronto clock"), w!("Lagos date")];
+pub const LABELS: [windows_sys::core::PCWSTR; WIDGET_COUNT] = [
+    w!("Lagos clock"),
+    w!("Toronto clock"),
+    w!("Lagos date"),
+    w!("Now playing"),
+];
 
 thread_local! {
-    static WINDOWS: Cell<[HWND; 3]> = const { Cell::new([null_mut(); 3]) };
+    static WINDOWS: Cell<[HWND; WIDGET_COUNT]> = const { Cell::new([null_mut(); WIDGET_COUNT]) };
     static HOVERED: Cell<HWND> = const { Cell::new(null_mut()) };
     static LAST_SECOND: Cell<i64> = const { Cell::new(i64::MIN) };
     static MANAGER: Cell<HWND> = const { Cell::new(null_mut()) };
@@ -101,7 +107,7 @@ fn run_widgets() -> io::Result<()> {
             return Err(io::Error::last_os_error());
         }
 
-        let mut windows = [null_mut(); 3];
+        let mut windows = [null_mut(); WIDGET_COUNT];
         for (window, label) in windows.iter_mut().zip(LABELS) {
             *window = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
@@ -126,6 +132,7 @@ fn run_widgets() -> io::Result<()> {
         VISIBLE.set(load_visibility());
         LAYOUT.set(load_layout());
         load_appearance();
+        media::set_visible(VISIBLE.get() & (1 << media::INDEX) != 0);
         for (index, window) in windows.into_iter().enumerate() {
             position_widget(window, index);
         }
@@ -183,6 +190,9 @@ unsafe extern "system" fn window_proc(
             }
             update_desktop();
             refresh_hover();
+            if media::poll() {
+                unsafe { InvalidateRect(WINDOWS.get()[media::INDEX], null(), 0) };
+            }
             let second = DateTime::<Utc>::from(SystemTime::now()).timestamp();
             if LAST_SECOND.replace(second) != second {
                 repaint_widgets();
@@ -207,8 +217,8 @@ unsafe extern "system" fn window_proc(
             );
             round_window(window);
         },
-        WM_SETCURSOR if over_lock(window) || !layout_locked() => {
-            let cursor = if over_lock(window) {
+        WM_SETCURSOR if over_lock(window) || media_action(window).is_some() || !layout_locked() => {
+            let cursor = if over_lock(window) || media_action(window).is_some() {
                 IDC_HAND
             } else {
                 IDC_SIZEALL
@@ -217,7 +227,13 @@ unsafe extern "system" fn window_proc(
             return 1;
         }
         WM_LBUTTONDOWN if over_lock(window) => toggle_layout_lock(),
-        WM_LBUTTONDOWN if !layout_locked() => start_drag(window),
+        WM_LBUTTONDOWN => {
+            if let Some(action) = media_action(window) {
+                media::send(action);
+            } else if !layout_locked() {
+                start_drag(window);
+            }
+        }
         WM_MOUSEMOVE => {
             move_drag(window);
             refresh_hover();
@@ -496,6 +512,10 @@ fn paint_widget(window: HWND) {
                 layout_locked(),
             );
         }
+        if index == media::INDEX {
+            crate::media_tile::paint(window, dc, &palette);
+            return;
+        }
         let now = DateTime::<Utc>::from(SystemTime::now());
         let (label, value, size) = match widget_index(window) {
             Some(1) => {
@@ -646,7 +666,7 @@ fn show_menu(window: HWND) {
                 }
                 TOGGLE_LOCK => toggle_layout_lock(),
                 MANAGE => crate::manager::show(MANAGER.get()),
-                item @ 1..=3 => toggle_widget(item - 1),
+                item @ 1..=WIDGET_COUNT => toggle_widget(item - 1),
                 _ => {}
             }
         }
@@ -663,6 +683,9 @@ pub fn toggle_widget(index: usize) {
     match save_visibility(next) {
         Ok(()) => {
             VISIBLE.set(next);
+            if index == media::INDEX {
+                media::set_visible(next & (1 << index) != 0);
+            }
             update_desktop();
         }
         Err(error) => show_error("Could not save widget visibility.", &error),
@@ -701,6 +724,13 @@ fn refresh_hover() {
             }
         }
     }
+}
+
+fn media_action(window: HWND) -> Option<media::Action> {
+    if widget_index(window) != Some(media::INDEX) || DRAG.get().is_some() {
+        return None;
+    }
+    crate::media_tile::action_at_cursor(window)
 }
 
 fn over_lock(window: HWND) -> bool {
@@ -761,7 +791,7 @@ fn load_visibility() -> u8 {
         .and_then(std::fs::read)
         .ok()
         .and_then(|bytes| match bytes.as_slice() {
-            [mask @ 0..=7] => Some(*mask),
+            [mask @ 0..=15] => Some(*mask),
             _ => None,
         })
         .unwrap_or(0b111)

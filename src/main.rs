@@ -9,6 +9,10 @@ mod icons;
 #[cfg(windows)]
 mod manager;
 #[cfg(windows)]
+mod media;
+#[cfg(windows)]
+mod media_tile;
+#[cfg(windows)]
 mod update;
 
 #[cfg(windows)]

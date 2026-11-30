@@ -1,8 +1,12 @@
 # DeskTiles
 
-DeskTiles is a Windows desktop widget project. The native host runs the Lagos clock, Toronto clock, and Lagos date in the signed-in Windows session. They start in the top-right corner of the primary display. Launching DeskTiles opens a resizable native manager with a card for each widget. **Close** leaves the widgets running. Reopen the manager by launching DeskTiles again or choosing **Open DeskTiles** from a widget’s right-click menu. **Exit DeskTiles** closes the manager and widgets. Visibility is saved for the next launch. Hover over a tile and click the lock in its top-right corner to unlock the layout, then drag the tile. Click the lock again to keep the layout in place. The manager checkbox and the widget’s right-click menu also control the layout lock. Positions and the lock setting are saved across launches.
+DeskTiles is a Windows desktop widget project. The native host runs the Lagos clock, Toronto clock, and Lagos date in the signed-in Windows session. They start in the top-right corner of the primary display. Launching DeskTiles opens a resizable native manager with a card for each widget. **Close** leaves the widgets running. Reopen the manager by launching DeskTiles again or choosing **Open DeskTiles** from a widget’s right-click menu. **Exit DeskTiles** closes the manager and widgets. Visibility is saved for the next launch. Hover over a tile and click the lock in its top-right corner to unlock the layout, then drag the tile. Click the lock again to keep the layout in place. The manager and the widget’s right-click menu also control the layout lock. Positions and the lock setting are saved across launches.
 
 In the manager’s **Settings**, select **Light** or **Dark** and choose a widget transparency preset. **Solid** gives maximum contrast, while **Glass** and **More transparent** let progressively more wallpaper show through. The theme and transparency are saved across launches.
+
+## Now Playing
+
+In **Desktop**, choose **Show Now Playing**, then start music in an app that exposes a Windows media session. DeskTiles uses the current session’s track, artist, artwork, and playback controls. Available actions depend on the player.
 
 ## Download and build
 
@@ -20,7 +24,7 @@ On a Windows 11 24H2 machine with a precision touchpad, launch the clock and cov
 
 Serve this folder from a local static server and open `index.html` for the manager or `desktop.html` for the desktop simulation. The previews share visibility settings, show live clocks and the Lagos date, and simulate media controls and Show Desktop.
 
-The Tauri manager, local MCP server, and native Now Playing widget are planned. See [RESEARCH.md](RESEARCH.md) for the architecture and shell research.
+The Tauri manager and local MCP server are planned. See [RESEARCH.md](RESEARCH.md) for the architecture and shell research.
 
 
 ## Installer and signed updates

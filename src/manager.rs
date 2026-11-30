@@ -35,6 +35,8 @@ const DARK: usize = 12;
 const OPAQUE: usize = 13;
 const GLASS: usize = 14;
 const CLEAR: usize = 15;
+const MUSIC: usize = 16;
+const WIDGETS: [usize; 4] = [1, 2, 3, MUSIC];
 
 thread_local! {
     static STATUS_FONT: Cell<HFONT> = const { Cell::new(null_mut()) };
@@ -127,6 +129,12 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
             (1, w!("BUTTON"), LABELS[0], WS_TABSTOP | BS_OWNERDRAW as u32),
             (2, w!("BUTTON"), LABELS[1], WS_TABSTOP | BS_OWNERDRAW as u32),
             (3, w!("BUTTON"), LABELS[2], WS_TABSTOP | BS_OWNERDRAW as u32),
+            (
+                MUSIC,
+                w!("BUTTON"),
+                LABELS[3],
+                WS_TABSTOP | BS_OWNERDRAW as u32,
+            ),
             (
                 LOCK,
                 w!("BUTTON"),
@@ -230,7 +238,7 @@ pub fn sync(window: HWND) {
         );
     }
     let mask = visibility();
-    for (index, name) in ["Lagos clock", "Toronto clock", "Lagos date"]
+    for (index, name) in ["Lagos clock", "Toronto clock", "Lagos date", "Now Playing"]
         .into_iter()
         .enumerate()
     {
@@ -243,7 +251,7 @@ pub fn sync(window: HWND) {
             .encode_utf16()
             .chain([0])
             .collect();
-        unsafe { SetDlgItemTextW(window, index as i32 + 1, label.as_ptr()) };
+        unsafe { SetDlgItemTextW(window, WIDGETS[index] as i32, label.as_ptr()) };
     }
     let lock = if layout_locked() {
         w!("Unlock layout")
@@ -254,7 +262,7 @@ pub fn sync(window: HWND) {
     repaint(window);
 }
 
-const MIN_WIDTH: i32 = 770;
+const MIN_WIDTH: i32 = 840;
 const MIN_HEIGHT: i32 = 606;
 const MARGIN: i32 = 36;
 const GAP: i32 = 16;
@@ -291,7 +299,7 @@ impl Geometry {
     }
 
     fn card(&self, index: i32) -> (i32, i32) {
-        let width = (self.width - 2 * MARGIN - 2 * GAP) / 3;
+        let width = (self.width - 2 * MARGIN - 3 * GAP) / 4;
         (MARGIN + index * (width + GAP), width)
     }
 }
@@ -345,9 +353,9 @@ fn layout(window: HWND) {
         (CLOSE, g.width - 252, footer, 94, 38),
         (EXIT, g.width - 148, footer, 112, 38),
     ];
-    for index in 0..3 {
-        let (x, width) = g.card(index);
-        controls.push((index as usize + 1, x + 18, 328, (width - 36).max(1), 38));
+    for (index, id) in WIDGETS.into_iter().enumerate() {
+        let (x, width) = g.card(index as i32);
+        controls.push((id, x + 18, 328, (width - 36).max(1), 38));
     }
     for (id, x, y, width, height) in controls {
         let rect = g.rect(x, y, width, height);
@@ -450,8 +458,12 @@ unsafe extern "system" fn window_proc(
             update_font(window);
         },
         WM_COMMAND => match wparam & 0xffff {
-            id @ 1..=3 => {
-                toggle_widget(id - 1);
+            id @ (1..=3 | MUSIC) => {
+                toggle_widget(if id == MUSIC {
+                    crate::media::INDEX
+                } else {
+                    id - 1
+                });
             }
             CLOSE => {
                 unsafe { ShowWindow(window, SW_HIDE) };
@@ -485,7 +497,7 @@ fn repaint(window: HWND) {
 fn switch_page(window: HWND, settings: bool) {
     SETTINGS_OPEN.set(settings);
     unsafe {
-        for id in [1, 2, 3, LOCK] {
+        for id in WIDGETS.into_iter().chain([LOCK]) {
             ShowWindow(
                 GetDlgItem(window, id as i32),
                 if settings { SW_HIDE } else { SW_SHOW },
@@ -520,7 +532,7 @@ fn draw_button(window: HWND, item: &DRAWITEMSTRUCT) {
         id @ OPAQUE..=CLEAR => current.opacity == OPACITIES[id - OPAQUE],
         _ => false,
     };
-    let is_in_panel = matches!(id, 1..=3 | LIGHT | DARK | OPAQUE..=CLEAR | UPDATE);
+    let is_in_panel = matches!(id, 1..=3 | MUSIC | LIGHT | DARK | OPAQUE..=CLEAR | UPDATE);
     let dc = item.hDC;
     let g = Geometry::new(window);
     let accent = if current.light {
@@ -685,6 +697,7 @@ fn paint(window: HWND) {
                 ("Lagos clock", "West Africa Time"),
                 ("Toronto clock", "Eastern Time"),
                 ("Lagos date", "Calendar date in Lagos"),
+                ("Now Playing", "Music and playback"),
             ]
             .into_iter()
             .enumerate()
@@ -708,8 +721,8 @@ fn paint(window: HWND) {
                     13,
                     if visible { "On desktop" } else { "Hidden" },
                 );
-                heading(x + 18, 265, 23, name);
-                text(x + 18, 296, 14, caption);
+                heading(x + 18, 265, 20, name);
+                text(x + 18, 296, 13, caption);
             }
         }
     });
