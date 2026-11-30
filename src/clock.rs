@@ -49,6 +49,8 @@ pub const LABELS: [windows_sys::core::PCWSTR; 3] =
 
 thread_local! {
     static WINDOWS: Cell<[HWND; 3]> = const { Cell::new([null_mut(); 3]) };
+    static HOVERED: Cell<HWND> = const { Cell::new(null_mut()) };
+    static LAST_SECOND: Cell<i64> = const { Cell::new(i64::MIN) };
     static MANAGER: Cell<HWND> = const { Cell::new(null_mut()) };
     static LAYOUT: Cell<Layout> = const { Cell::new(DEFAULT_LAYOUT) };
     static DRAG: Cell<Option<Drag>> = const { Cell::new(None) };
@@ -180,10 +182,10 @@ unsafe extern "system" fn window_proc(
                 }
             }
             update_desktop();
-            for widget in WINDOWS.get() {
-                if unsafe { IsWindowVisible(widget) } != 0 {
-                    unsafe { InvalidateRect(widget, null(), 0) };
-                }
+            refresh_hover();
+            let second = DateTime::<Utc>::from(SystemTime::now()).timestamp();
+            if LAST_SECOND.replace(second) != second {
+                repaint_widgets();
             }
         }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
@@ -218,7 +220,7 @@ unsafe extern "system" fn window_proc(
         WM_LBUTTONDOWN if !layout_locked() => start_drag(window),
         WM_MOUSEMOVE => {
             move_drag(window);
-            unsafe { InvalidateRect(window, null(), 0) };
+            refresh_hover();
         }
         WM_LBUTTONUP => finish_drag(window),
         WM_CAPTURECHANGED => {
@@ -229,6 +231,7 @@ unsafe extern "system" fn window_proc(
                 }
             }
         }
+        WM_ERASEBKGND => return 1,
         WM_PAINT => paint_widget(window),
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT,
         WM_RBUTTONUP => show_menu(window),
@@ -412,12 +415,47 @@ fn update_desktop() {
     }
 }
 
-fn paint_widget(window: HWND) {
+pub fn buffered_paint(window: HWND, draw: impl FnOnce(HDC, RECT)) {
     unsafe {
         let mut paint = PAINTSTRUCT::default();
         let dc = BeginPaint(window, &mut paint);
-        let mut rect = RECT::default();
-        GetClientRect(window, &mut rect);
+        let mut bounds = RECT::default();
+        GetClientRect(window, &mut bounds);
+        if !dc.is_null() && bounds.right > 0 && bounds.bottom > 0 {
+            let buffer = CreateCompatibleDC(dc);
+            let bitmap = CreateCompatibleBitmap(dc, bounds.right, bounds.bottom);
+            if buffer.is_null() || bitmap.is_null() {
+                draw(dc, bounds);
+            } else {
+                let previous = SelectObject(buffer, bitmap);
+                draw(buffer, bounds);
+                let rect = paint.rcPaint;
+                BitBlt(
+                    dc,
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                    buffer,
+                    rect.left,
+                    rect.top,
+                    SRCCOPY,
+                );
+                SelectObject(buffer, previous);
+            }
+            if !bitmap.is_null() {
+                DeleteObject(bitmap);
+            }
+            if !buffer.is_null() {
+                DeleteDC(buffer);
+            }
+        }
+        EndPaint(window, &paint);
+    }
+}
+
+fn paint_widget(window: HWND) {
+    buffered_paint(window, |dc, rect| unsafe {
         let palette = appearance::current().palette();
         paint_glass(dc, rect, palette.edge, palette.surface);
         SetBkMode(dc, TRANSPARENT as i32);
@@ -440,21 +478,21 @@ fn paint_widget(window: HWND) {
             );
             DeleteObject(rim);
         }
-        if hovered(window) {
+        if HOVERED.get() == window {
             let button = RECT {
                 left: rect.right - scale(44),
                 top: scale(12),
                 right: rect.right - scale(12),
                 bottom: scale(44),
             };
-            SetDCBrushColor(dc, palette.sidebar);
-            FillRect(dc, &button, GetStockObject(DC_BRUSH));
+            crate::icons::rounded_surface(dc, button, scale(12), palette.sidebar, palette.edge);
             crate::icons::draw_lock(
                 dc,
                 button.left + scale(7),
                 button.top + scale(7),
                 scale(18),
                 palette.text,
+                palette.sidebar,
                 layout_locked(),
             );
         }
@@ -485,8 +523,7 @@ fn paint_widget(window: HWND) {
         crate::icons::draw_widget_icon(dc, index, scale(18), scale(18), scale(27), accent);
         draw_text(dc, scale(18), scale(58), scale(14), palette.muted, &label);
         draw_display(dc, scale(18), scale(87), scale(size), palette.text, &value);
-        EndPaint(window, &paint);
-    }
+    });
 }
 
 fn paint_glass(dc: HDC, bounds: RECT, highlight: COLORREF, surface: COLORREF) {
@@ -633,9 +670,37 @@ pub fn toggle_widget(index: usize) {
     crate::manager::sync(MANAGER.get());
 }
 
-fn hovered(window: HWND) -> bool {
-    let mut cursor = POINT::default();
-    unsafe { GetCursorPos(&mut cursor) != 0 && WindowFromPoint(cursor) == window }
+fn repaint_widgets() {
+    for window in WINDOWS.get() {
+        unsafe {
+            if IsWindowVisible(window) != 0 {
+                InvalidateRect(window, null(), 0);
+            }
+        }
+    }
+}
+
+fn refresh_hover() {
+    let mut point = POINT::default();
+    let under_cursor = unsafe {
+        if GetCursorPos(&mut point) == 0 {
+            return;
+        }
+        WindowFromPoint(point)
+    };
+    let next = if widget_index(under_cursor).is_some() {
+        under_cursor
+    } else {
+        null_mut()
+    };
+    let previous = HOVERED.replace(next);
+    if previous != next {
+        for window in [previous, next] {
+            if !window.is_null() {
+                unsafe { InvalidateRect(window, null(), 0) };
+            }
+        }
+    }
 }
 
 fn over_lock(window: HWND) -> bool {
@@ -679,7 +744,7 @@ fn refresh_appearance() {
     for window in WINDOWS.get() {
         unsafe {
             SetLayeredWindowAttributes(window, 0, appearance::current().opacity, LWA_ALPHA);
-            InvalidateRect(window, null(), 1);
+            InvalidateRect(window, null(), 0);
         }
     }
 }
@@ -726,6 +791,7 @@ pub fn toggle_layout_lock() {
     let mut layout = LAYOUT.get();
     layout.locked = !layout.locked;
     save_layout(layout);
+    repaint_widgets();
     crate::manager::sync(MANAGER.get());
 }
 
