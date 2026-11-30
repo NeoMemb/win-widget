@@ -88,3 +88,31 @@ pub fn draw_widget_icon(dc: HDC, index: usize, x: i32, y: i32, size: i32, color:
         DeleteObject(pen);
     }
 }
+
+pub fn draw_lock(dc: HDC, x: i32, y: i32, size: i32, color: COLORREF, locked: bool) {
+    let n = |value| value * size / 24;
+    unsafe {
+        let pen = CreatePen(PS_SOLID, n(2).max(1), color);
+        if pen.is_null() {
+            return;
+        }
+        let previous = SelectObject(dc, pen);
+        let brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        RoundRect(dc, x + n(4), y + n(10), x + n(20), y + n(23), n(4), n(4));
+        let left = if locked { 7 } else { 11 };
+        RoundRect(
+            dc,
+            x + n(left),
+            y + n(2),
+            x + n(left + 10),
+            y + n(11),
+            n(6),
+            n(6),
+        );
+        MoveToEx(dc, x + n(12), y + n(15), std::ptr::null_mut());
+        LineTo(dc, x + n(12), y + n(19));
+        SelectObject(dc, brush);
+        SelectObject(dc, previous);
+        DeleteObject(pen);
+    }
+}

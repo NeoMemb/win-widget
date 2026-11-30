@@ -19,6 +19,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
+use crate::appearance::{self, Appearance, OPACITIES};
+
 const EXIT: usize = 10;
 const MANAGE: usize = 11;
 const TIMER: usize = 1;
@@ -100,7 +102,7 @@ fn run_widgets() -> io::Result<()> {
         let mut windows = [null_mut(); 3];
         for (window, label) in windows.iter_mut().zip(LABELS) {
             *window = CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
                 class,
                 label,
                 WS_POPUP,
@@ -121,9 +123,11 @@ fn run_widgets() -> io::Result<()> {
         WINDOWS.set(windows);
         VISIBLE.set(load_visibility());
         LAYOUT.set(load_layout());
+        load_appearance();
         for (index, window) in windows.into_iter().enumerate() {
             position_widget(window, index);
         }
+        refresh_appearance();
         update_desktop();
         if SetTimer(windows[0], TIMER, 250, None) == 0 {
             return Err(io::Error::last_os_error());
@@ -201,12 +205,21 @@ unsafe extern "system" fn window_proc(
             );
             round_window(window);
         },
-        WM_SETCURSOR if !layout_locked() => {
-            unsafe { SetCursor(LoadCursorW(null_mut(), IDC_SIZEALL)) };
+        WM_SETCURSOR if over_lock(window) || !layout_locked() => {
+            let cursor = if over_lock(window) {
+                IDC_HAND
+            } else {
+                IDC_SIZEALL
+            };
+            unsafe { SetCursor(LoadCursorW(null_mut(), cursor)) };
             return 1;
         }
+        WM_LBUTTONDOWN if over_lock(window) => toggle_layout_lock(),
         WM_LBUTTONDOWN if !layout_locked() => start_drag(window),
-        WM_MOUSEMOVE => move_drag(window),
+        WM_MOUSEMOVE => {
+            move_drag(window);
+            unsafe { InvalidateRect(window, null(), 0) };
+        }
         WM_LBUTTONUP => finish_drag(window),
         WM_CAPTURECHANGED => {
             if DRAG.get().is_some_and(|drag| drag.window == window) {
@@ -405,12 +418,46 @@ fn paint_widget(window: HWND) {
         let dc = BeginPaint(window, &mut paint);
         let mut rect = RECT::default();
         GetClientRect(window, &mut rect);
-        SetDCBrushColor(dc, 0x0030_2418);
-        FillRect(dc, &rect, GetStockObject(DC_BRUSH));
+        let palette = appearance::current().palette();
+        paint_glass(dc, rect, palette.edge, palette.surface);
         SetBkMode(dc, TRANSPARENT as i32);
 
         let dpi = GetDpiForWindow(window).max(96) as i32;
         let scale = |pixels| pixels * dpi / 96;
+        let index = widget_index(window).unwrap_or(0);
+        let accent = palette.accent[index];
+        let rim = CreateSolidBrush(palette.edge);
+        if !rim.is_null() {
+            FrameRect(
+                dc,
+                &RECT {
+                    left: scale(10),
+                    top: scale(7),
+                    right: rect.right - scale(10),
+                    bottom: scale(9),
+                },
+                rim,
+            );
+            DeleteObject(rim);
+        }
+        if hovered(window) {
+            let button = RECT {
+                left: rect.right - scale(44),
+                top: scale(12),
+                right: rect.right - scale(12),
+                bottom: scale(44),
+            };
+            SetDCBrushColor(dc, palette.sidebar);
+            FillRect(dc, &button, GetStockObject(DC_BRUSH));
+            crate::icons::draw_lock(
+                dc,
+                button.left + scale(7),
+                button.top + scale(7),
+                scale(18),
+                palette.text,
+                layout_locked(),
+            );
+        }
         let now = DateTime::<Utc>::from(SystemTime::now());
         let (label, value, size) = match widget_index(window) {
             Some(1) => {
@@ -435,21 +482,55 @@ fn paint_widget(window: HWND) {
                 31,
             ),
         };
-        crate::icons::draw_widget_icon(
-            dc,
-            widget_index(window).unwrap_or(0),
-            scale(18),
-            scale(18),
-            scale(27),
-            0x00fa_d8aa,
-        );
-        draw_text(dc, scale(18), scale(58), scale(14), 0x00fa_d8aa, &label);
-        draw_text(dc, scale(18), scale(87), scale(size), 0x00ff_ffff, &value);
+        crate::icons::draw_widget_icon(dc, index, scale(18), scale(18), scale(27), accent);
+        draw_text(dc, scale(18), scale(58), scale(14), palette.muted, &label);
+        draw_display(dc, scale(18), scale(87), scale(size), palette.text, &value);
         EndPaint(window, &paint);
     }
 }
 
+fn paint_glass(dc: HDC, bounds: RECT, highlight: COLORREF, surface: COLORREF) {
+    let vertex = |x, y, color: COLORREF| TRIVERTEX {
+        x,
+        y,
+        Red: ((color & 0xff) << 8) as u16,
+        Green: (color & 0xff00) as u16,
+        Blue: ((color >> 8) & 0xff00) as u16,
+        Alpha: 0,
+    };
+    let vertices = [
+        vertex(bounds.left, bounds.top, highlight),
+        vertex(bounds.right, bounds.bottom, surface),
+    ];
+    let mesh = GRADIENT_RECT {
+        UpperLeft: 0,
+        LowerRight: 1,
+    };
+    unsafe {
+        if GdiGradientFill(
+            dc,
+            vertices.as_ptr(),
+            vertices.len() as u32,
+            (&mesh as *const GRADIENT_RECT).cast(),
+            1,
+            GRADIENT_FILL_RECT_V,
+        ) == 0
+        {
+            SetDCBrushColor(dc, surface);
+            FillRect(dc, &bounds, GetStockObject(DC_BRUSH));
+        }
+    }
+}
+
 pub fn draw_text(dc: HDC, x: i32, y: i32, size: i32, color: COLORREF, text: &str) {
+    draw_with_font(dc, x, y, size, color, text, false);
+}
+
+pub fn draw_display(dc: HDC, x: i32, y: i32, size: i32, color: COLORREF, text: &str) {
+    draw_with_font(dc, x, y, size, color, text, true);
+}
+
+fn draw_with_font(dc: HDC, x: i32, y: i32, size: i32, color: COLORREF, text: &str, display: bool) {
     let text: Vec<u16> = text.encode_utf16().collect();
     unsafe {
         let font = CreateFontW(
@@ -457,7 +538,7 @@ pub fn draw_text(dc: HDC, x: i32, y: i32, size: i32, color: COLORREF, text: &str
             0,
             0,
             0,
-            FW_NORMAL as i32,
+            if display { FW_SEMIBOLD } else { FW_NORMAL } as i32,
             0,
             0,
             0,
@@ -466,7 +547,11 @@ pub fn draw_text(dc: HDC, x: i32, y: i32, size: i32, color: COLORREF, text: &str
             CLIP_DEFAULT_PRECIS as u32,
             CLEARTYPE_QUALITY as u32,
             DEFAULT_PITCH as u32,
-            w!("Segoe UI Variable Text"),
+            if display {
+                w!("Segoe UI Variable Display")
+            } else {
+                w!("Segoe UI Variable Text")
+            },
         );
         let old_font = if font.is_null() {
             null_mut()
@@ -546,6 +631,57 @@ pub fn toggle_widget(index: usize) {
         Err(error) => show_error("Could not save widget visibility.", &error),
     }
     crate::manager::sync(MANAGER.get());
+}
+
+fn hovered(window: HWND) -> bool {
+    let mut cursor = POINT::default();
+    unsafe { GetCursorPos(&mut cursor) != 0 && WindowFromPoint(cursor) == window }
+}
+
+fn over_lock(window: HWND) -> bool {
+    let mut cursor = POINT::default();
+    let mut rect = RECT::default();
+    unsafe {
+        let dpi = GetDpiForWindow(window).max(96) as i32;
+        let scale = |value| value * dpi / 96;
+        GetCursorPos(&mut cursor) != 0
+            && ScreenToClient(window, &mut cursor) != 0
+            && GetClientRect(window, &mut rect) != 0
+            && (rect.right - scale(44)..rect.right - scale(12)).contains(&cursor.x)
+            && (scale(12)..scale(44)).contains(&cursor.y)
+    }
+}
+
+fn load_appearance() {
+    if let Ok(data) = settings_path("appearance").and_then(std::fs::read)
+        && let [light @ 0..=1, opacity] = data.as_slice()
+        && OPACITIES.contains(opacity)
+    {
+        appearance::set(Appearance {
+            light: *light == 1,
+            opacity: *opacity,
+        });
+    }
+}
+
+pub fn change_appearance(value: Appearance) {
+    match write_setting("appearance", &[u8::from(value.light), value.opacity]) {
+        Ok(()) => {
+            appearance::set(value);
+            refresh_appearance();
+        }
+        Err(error) => show_error("Could not save appearance.", &error),
+    }
+    crate::manager::sync(MANAGER.get());
+}
+
+fn refresh_appearance() {
+    for window in WINDOWS.get() {
+        unsafe {
+            SetLayeredWindowAttributes(window, 0, appearance::current().opacity, LWA_ALPHA);
+            InvalidateRect(window, null(), 1);
+        }
+    }
 }
 
 fn settings_path(name: &str) -> io::Result<std::path::PathBuf> {

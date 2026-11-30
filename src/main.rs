@@ -1,6 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod appearance;
+#[cfg(windows)]
 mod clock;
 #[cfg(windows)]
 mod icons;
