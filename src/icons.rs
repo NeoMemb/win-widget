@@ -89,30 +89,87 @@ pub fn draw_widget_icon(dc: HDC, index: usize, x: i32, y: i32, size: i32, color:
     }
 }
 
-pub fn draw_lock(dc: HDC, x: i32, y: i32, size: i32, color: COLORREF, locked: bool) {
+pub fn rounded_surface(
+    dc: HDC,
+    bounds: windows_sys::Win32::Foundation::RECT,
+    diameter: i32,
+    fill: COLORREF,
+    edge: COLORREF,
+) {
+    unsafe {
+        let pen = CreatePen(PS_SOLID, 1, edge);
+        let brush = CreateSolidBrush(fill);
+        if !pen.is_null() && !brush.is_null() {
+            let old_pen = SelectObject(dc, pen);
+            let old_brush = SelectObject(dc, brush);
+            RoundRect(
+                dc,
+                bounds.left,
+                bounds.top,
+                bounds.right,
+                bounds.bottom,
+                diameter,
+                diameter,
+            );
+            SelectObject(dc, old_brush);
+            SelectObject(dc, old_pen);
+        }
+        if !brush.is_null() {
+            DeleteObject(brush);
+        }
+        if !pen.is_null() {
+            DeleteObject(pen);
+        }
+    }
+}
+
+pub fn draw_lock(
+    dc: HDC,
+    x: i32,
+    y: i32,
+    size: i32,
+    color: COLORREF,
+    cutout: COLORREF,
+    locked: bool,
+) {
+    use windows_sys::Win32::Foundation::RECT;
+
     let n = |value| value * size / 24;
+    let bounds = |left, top, right, bottom| RECT {
+        left: x + n(left),
+        top: y + n(top),
+        right: x + n(right),
+        bottom: y + n(bottom),
+    };
     unsafe {
         let pen = CreatePen(PS_SOLID, n(2).max(1), color);
         if pen.is_null() {
             return;
         }
-        let previous = SelectObject(dc, pen);
-        let brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
-        RoundRect(dc, x + n(4), y + n(10), x + n(20), y + n(23), n(4), n(4));
-        let left = if locked { 7 } else { 11 };
-        RoundRect(
+        let old_pen = SelectObject(dc, pen);
+        let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        let left = if locked { 7 } else { 9 };
+        let shackle = bounds(left, 2, left + 10, 14);
+        Arc(
             dc,
-            x + n(left),
-            y + n(2),
-            x + n(left + 10),
-            y + n(11),
-            n(6),
-            n(6),
+            shackle.left,
+            shackle.top,
+            shackle.right,
+            shackle.bottom,
+            shackle.right,
+            y + n(8),
+            shackle.left,
+            y + n(8),
         );
-        MoveToEx(dc, x + n(12), y + n(15), std::ptr::null_mut());
-        LineTo(dc, x + n(12), y + n(19));
-        SelectObject(dc, brush);
-        SelectObject(dc, previous);
+        MoveToEx(dc, shackle.left, y + n(8), std::ptr::null_mut());
+        LineTo(dc, shackle.left, y + n(if locked { 13 } else { 10 }));
+        MoveToEx(dc, shackle.right - 1, y + n(8), std::ptr::null_mut());
+        LineTo(dc, shackle.right - 1, y + n(13));
+        SelectObject(dc, old_brush);
+        SelectObject(dc, old_pen);
         DeleteObject(pen);
     }
+    rounded_surface(dc, bounds(3, 11, 21, 23), n(5).max(1), color, color);
+    rounded_surface(dc, bounds(10, 14, 14, 19), n(3).max(1), cutout, cutout);
+    rounded_surface(dc, bounds(11, 17, 13, 21), n(2).max(1), cutout, cutout);
 }
