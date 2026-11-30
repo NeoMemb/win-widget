@@ -157,22 +157,18 @@ fn place_above_desktop(window: HWND) {
             ShowWindow(window, SW_SHOWNOACTIVATE);
         }
         let insert_after = if previous.is_null()
-            || previous == window
             || GetWindowLongW(previous, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0
         {
             HWND_TOP
         } else {
             previous
         };
-        SetWindowPos(
-            window,
-            insert_after,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
-        );
+        let mut flags =
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER;
+        if previous == window {
+            flags |= SWP_NOZORDER;
+        }
+        SetWindowPos(window, insert_after, 0, 0, 0, 0, flags);
     }
 }
 
