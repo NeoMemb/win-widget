@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_FOCUS};
+use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -14,10 +14,10 @@ use windows_sys::w;
 
 use crate::appearance::{self, OPACITIES};
 use crate::clock::{
-    LABELS, change_appearance, draw_display, draw_text, layout_locked, toggle_layout_lock,
-    toggle_widget, visibility,
+    LABELS, buffered_paint, change_appearance, draw_display, draw_text, layout_locked,
+    toggle_layout_lock, toggle_widget, visibility,
 };
-use crate::icons::{app_icon, draw_widget_icon};
+use crate::icons::{app_icon, draw_lock, draw_widget_icon, rounded_surface};
 use crate::update::{self, Available, Event};
 
 const CLASS: windows_sys::core::PCWSTR = w!("DeskTilesManager");
@@ -37,6 +37,7 @@ const GLASS: usize = 14;
 const CLEAR: usize = 15;
 
 thread_local! {
+    static STATUS_FONT: Cell<HFONT> = const { Cell::new(null_mut()) };
     static SETTINGS_OPEN: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -58,7 +59,6 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
             lpfnWndProc: Some(window_proc),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             hIcon: app_icon(32),
-            hbrBackground: (COLOR_WINDOW + 1) as _,
             ..Default::default()
         };
         if RegisterClassW(&class) == 0 {
@@ -68,11 +68,11 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
             WS_EX_CONTROLPARENT,
             CLASS,
             w!("DeskTiles"),
-            WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_OVERLAPPED,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            620,
-            519,
+            940,
+            680,
             null_mut(),
             null_mut(),
             instance,
@@ -121,37 +121,37 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
             (
                 CLEAR,
                 w!("BUTTON"),
-                w!("More transparent"),
+                w!("Clear"),
                 WS_TABSTOP | BS_OWNERDRAW as u32,
             ),
-            (
-                1,
-                w!("BUTTON"),
-                LABELS[0],
-                WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-            ),
-            (
-                2,
-                w!("BUTTON"),
-                LABELS[1],
-                WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-            ),
-            (
-                3,
-                w!("BUTTON"),
-                LABELS[2],
-                WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-            ),
+            (1, w!("BUTTON"), LABELS[0], WS_TABSTOP | BS_OWNERDRAW as u32),
+            (2, w!("BUTTON"), LABELS[1], WS_TABSTOP | BS_OWNERDRAW as u32),
+            (3, w!("BUTTON"), LABELS[2], WS_TABSTOP | BS_OWNERDRAW as u32),
             (
                 LOCK,
                 w!("BUTTON"),
                 w!("Lock widget layout"),
-                WS_TABSTOP | BS_AUTOCHECKBOX as u32,
+                WS_TABSTOP | BS_OWNERDRAW as u32,
             ),
-            (UPDATE, w!("BUTTON"), w!("Check for updates"), WS_TABSTOP),
+            (
+                UPDATE,
+                w!("BUTTON"),
+                w!("Check for updates"),
+                WS_TABSTOP | BS_OWNERDRAW as u32,
+            ),
             (UPDATE_STATUS, w!("STATIC"), w!(""), 0),
-            (CLOSE, w!("BUTTON"), w!("Close"), WS_TABSTOP),
-            (EXIT, w!("BUTTON"), w!("Exit DeskTiles"), WS_TABSTOP),
+            (
+                CLOSE,
+                w!("BUTTON"),
+                w!("Close"),
+                WS_TABSTOP | BS_OWNERDRAW as u32,
+            ),
+            (
+                EXIT,
+                w!("BUTTON"),
+                w!("Exit DeskTiles"),
+                WS_TABSTOP | BS_OWNERDRAW as u32,
+            ),
         ];
         for (id, class, title, style) in controls {
             let control = CreateWindowExW(
@@ -178,21 +178,13 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
                 0,
             );
         }
-        let dpi = GetDpiForWindow(window).max(96) as i32;
-        SetWindowPos(
-            window,
-            null_mut(),
-            0,
-            0,
-            620 * dpi / 96,
-            519 * dpi / 96,
-            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-        );
+        size_initial_window(window);
         let small_icon = app_icon(16);
         if !small_icon.is_null() {
             SendMessageW(window, WM_SETICON, ICON_SMALL as usize, small_icon as isize);
         }
         layout(window);
+        update_font(window);
         sync(window);
         switch_page(window, false);
         status(window, concat!("DeskTiles ", env!("CARGO_PKG_VERSION")));
@@ -237,53 +229,170 @@ pub fn sync(window: HWND) {
             std::mem::size_of_val(&dark) as u32,
         );
     }
-    repaint(window);
-    unsafe {
-        SendDlgItemMessageW(
-            window,
-            LOCK as i32,
-            BM_SETCHECK,
-            usize::from(layout_locked()),
-            0,
-        )
-    };
     let mask = visibility();
-    for index in 0..LABELS.len() {
-        let checked = usize::from(mask & (1 << index) != 0);
-        unsafe { SendDlgItemMessageW(window, index as i32 + 1, BM_SETCHECK, checked, 0) };
+    for (index, name) in ["Lagos clock", "Toronto clock", "Lagos date"]
+        .into_iter()
+        .enumerate()
+    {
+        let action = if mask & (1 << index) != 0 {
+            "Hide"
+        } else {
+            "Show"
+        };
+        let label: Vec<u16> = format!("{action} {name}")
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        unsafe { SetDlgItemTextW(window, index as i32 + 1, label.as_ptr()) };
+    }
+    let lock = if layout_locked() {
+        w!("Unlock layout")
+    } else {
+        w!("Lock layout")
+    };
+    unsafe { SetDlgItemTextW(window, LOCK as i32, lock) };
+    repaint(window);
+}
+
+const MIN_WIDTH: i32 = 770;
+const MIN_HEIGHT: i32 = 606;
+const MARGIN: i32 = 36;
+const GAP: i32 = 16;
+
+struct Geometry {
+    dpi: i32,
+    width: i32,
+    height: i32,
+}
+
+impl Geometry {
+    fn new(window: HWND) -> Self {
+        let dpi = unsafe { GetDpiForWindow(window) }.max(96) as i32;
+        let mut rect = RECT::default();
+        unsafe { GetClientRect(window, &mut rect) };
+        Self {
+            dpi,
+            width: rect.right * 96 / dpi,
+            height: rect.bottom * 96 / dpi,
+        }
+    }
+
+    fn scale(&self, value: i32) -> i32 {
+        value * self.dpi / 96
+    }
+
+    fn rect(&self, left: i32, top: i32, width: i32, height: i32) -> RECT {
+        RECT {
+            left: self.scale(left),
+            top: self.scale(top),
+            right: self.scale(left + width),
+            bottom: self.scale(top + height),
+        }
+    }
+
+    fn card(&self, index: i32) -> (i32, i32) {
+        let width = (self.width - 2 * MARGIN - 2 * GAP) / 3;
+        (MARGIN + index * (width + GAP), width)
+    }
+}
+
+fn size_initial_window(window: HWND) {
+    unsafe {
+        let dpi = GetDpiForWindow(window).max(96) as i32;
+        let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(monitor, &mut info) != 0 {
+            let area = info.rcWork;
+            let width = (940 * dpi / 96).min(area.right - area.left);
+            let height = (680 * dpi / 96).min(area.bottom - area.top);
+            SetWindowPos(
+                window,
+                null_mut(),
+                (area.left + area.right - width) / 2,
+                (area.top + area.bottom - height) / 2,
+                width,
+                height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
     }
 }
 
 fn layout(window: HWND) {
-    let dpi = unsafe { GetDpiForWindow(window) }.max(96) as i32;
-    let scale = |value| value * dpi / 96;
-    for (id, x, y, width, height) in [
-        (DESKTOP, 14, 70, 130, 36),
-        (SETTINGS, 14, 112, 130, 36),
-        (1, 252, 90, 330, 25),
-        (2, 252, 160, 330, 25),
-        (3, 252, 230, 330, 25),
-        (LOCK, 188, 308, 382, 28),
-        (LIGHT, 188, 111, 94, 32),
-        (DARK, 290, 111, 94, 32),
-        (OPAQUE, 188, 224, 94, 32),
-        (GLASS, 290, 224, 94, 32),
-        (CLEAR, 392, 224, 146, 32),
-        (UPDATE, 188, 311, 164, 32),
-        (UPDATE_STATUS, 188, 355, 400, 47),
-        (CLOSE, 380, 433, 94, 32),
-        (EXIT, 484, 433, 116, 32),
-    ] {
+    let g = Geometry::new(window);
+    let footer = g.height - 63;
+    let mid = g.width / 2 + 8;
+    let mut controls = vec![
+        (DESKTOP, g.width - 246, 22, 94, 36),
+        (SETTINGS, g.width - 144, 22, 108, 36),
+        (LOCK, g.width - 194, 103, 158, 38),
+        (LIGHT, MARGIN + 20, 235, 90, 36),
+        (DARK, MARGIN + 118, 235, 90, 36),
+        (OPAQUE, mid + 20, 235, 75, 36),
+        (GLASS, mid + 103, 235, 75, 36),
+        (CLEAR, mid + 186, 235, 75, 36),
+        (UPDATE, MARGIN + 20, 396, 166, 38),
+        (
+            UPDATE_STATUS,
+            MARGIN + 202,
+            403,
+            (g.width - 2 * MARGIN - 224).max(1),
+            48,
+        ),
+        (CLOSE, g.width - 252, footer, 94, 38),
+        (EXIT, g.width - 148, footer, 112, 38),
+    ];
+    for index in 0..3 {
+        let (x, width) = g.card(index);
+        controls.push((index as usize + 1, x + 18, 328, (width - 36).max(1), 38));
+    }
+    for (id, x, y, width, height) in controls {
+        let rect = g.rect(x, y, width, height);
         unsafe {
-            MoveWindow(
-                GetDlgItem(window, id as i32),
-                scale(x),
-                scale(y),
-                scale(width),
-                scale(height),
-                1,
-            )
-        };
+            let control = GetDlgItem(window, id as i32);
+            if !control.is_null() {
+                MoveWindow(
+                    control,
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                    1,
+                );
+            }
+        }
+    }
+}
+
+fn update_font(window: HWND) {
+    let g = Geometry::new(window);
+    unsafe {
+        let font = CreateFontW(
+            -g.scale(14),
+            0,
+            0,
+            0,
+            FW_NORMAL as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as u32,
+            OUT_DEFAULT_PRECIS as u32,
+            CLIP_DEFAULT_PRECIS as u32,
+            ANTIALIASED_QUALITY as u32,
+            DEFAULT_PITCH as u32,
+            w!("Segoe UI Variable Text"),
+        );
+        if !font.is_null() {
+            SendDlgItemMessageW(window, UPDATE_STATUS as i32, WM_SETFONT, font as usize, 1);
+            let old = STATUS_FONT.replace(font);
+            if !old.is_null() {
+                DeleteObject(old);
+            }
+        }
     }
 }
 
@@ -299,6 +408,19 @@ unsafe extern "system" fn window_proc(
             unsafe { ShowWindow(window, SW_HIDE) };
         }
         WM_PAINT => paint(window),
+        WM_ERASEBKGND => return 1,
+        WM_SIZE => {
+            if wparam as u32 != SIZE_MINIMIZED {
+                layout(window);
+                repaint(window);
+            }
+        }
+        WM_GETMINMAXINFO => unsafe {
+            let info = &mut *(lparam as *mut MINMAXINFO);
+            let dpi = GetDpiForWindow(window).max(96) as i32;
+            info.ptMinTrackSize.x = MIN_WIDTH * dpi / 96;
+            info.ptMinTrackSize.y = MIN_HEIGHT * dpi / 96;
+        },
         WM_DRAWITEM => unsafe {
             draw_button(window, &*(lparam as *const DRAWITEMSTRUCT));
             return 1;
@@ -306,12 +428,7 @@ unsafe extern "system" fn window_proc(
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => unsafe {
             let dc = wparam as HDC;
             let palette = appearance::current().palette();
-            let id = GetDlgCtrlID(lparam as HWND);
-            let background = if (1..=3).contains(&id) {
-                palette.surface
-            } else {
-                palette.background
-            };
+            let background = palette.surface;
             SetTextColor(dc, palette.text);
             SetBkColor(dc, background);
             SetDCBrushColor(dc, background);
@@ -330,6 +447,7 @@ unsafe extern "system" fn window_proc(
                 SWP_NOACTIVATE | SWP_NOZORDER,
             );
             layout(window);
+            update_font(window);
         },
         WM_COMMAND => match wparam & 0xffff {
             id @ 1..=3 => {
@@ -391,9 +509,10 @@ fn fill(dc: HDC, bounds: &RECT, color: COLORREF) {
 }
 
 fn draw_button(window: HWND, item: &DRAWITEMSTRUCT) {
-    let palette = appearance::current().palette();
     let current = appearance::current();
-    let selected = match item.CtlID as usize {
+    let palette = current.palette();
+    let id = item.CtlID as usize;
+    let selected = match id {
         DESKTOP => !SETTINGS_OPEN.get(),
         SETTINGS => SETTINGS_OPEN.get(),
         LIGHT => current.light,
@@ -401,149 +520,199 @@ fn draw_button(window: HWND, item: &DRAWITEMSTRUCT) {
         id @ OPAQUE..=CLEAR => current.opacity == OPACITIES[id - OPAQUE],
         _ => false,
     };
+    let is_in_panel = matches!(id, 1..=3 | LIGHT | DARK | OPAQUE..=CLEAR | UPDATE);
     let dc = item.hDC;
-    let dpi = unsafe { GetDpiForWindow(window) }.max(96) as i32;
-    let scale = |value| value * dpi / 96;
-    fill(
-        dc,
-        &item.rcItem,
-        if selected {
-            palette.edge
-        } else {
-            palette.sidebar
-        },
-    );
-    let mut label = [0_u16; 32];
+    let g = Geometry::new(window);
+    let accent = if current.light {
+        0x00aa_5849
+    } else {
+        0x00eb_ac9f
+    };
+    let disabled = item.itemState & ODS_DISABLED != 0;
+    let pressed = item.itemState & ODS_SELECTED != 0;
+    let primary = id == UPDATE && !disabled;
+    let parent = if is_in_panel {
+        palette.surface
+    } else {
+        palette.background
+    };
+    fill(dc, &item.rcItem, parent);
+    let fill_color = if primary {
+        accent
+    } else if pressed || selected {
+        palette.edge
+    } else {
+        palette.sidebar
+    };
+    let edge = if selected || item.itemState & ODS_FOCUS != 0 {
+        accent
+    } else {
+        palette.edge
+    };
+    let font_color = if primary && !current.light {
+        palette.background
+    } else if disabled {
+        palette.muted
+    } else if primary {
+        0x00ff_ffff
+    } else {
+        palette.text
+    };
+    rounded_surface(dc, item.rcItem, g.scale(16), fill_color, edge);
+
+    let mut label = [0_u16; 64];
     let length = unsafe { GetWindowTextW(item.hwndItem, label.as_mut_ptr(), label.len() as i32) };
-    unsafe { SetBkMode(dc, TRANSPARENT as i32) };
+    let lock = id == LOCK;
+    let x = (item.rcItem.left + item.rcItem.right) / 2 + if lock { g.scale(9) } else { 0 };
+    let y = (item.rcItem.top + item.rcItem.bottom - g.scale(18)) / 2;
+    unsafe {
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextAlign(dc, TA_CENTER);
+    }
     draw_text(
         dc,
-        item.rcItem.left + scale(12),
-        item.rcItem.top + scale(8),
-        scale(14),
-        palette.text,
+        x,
+        y,
+        g.scale(14),
+        font_color,
         &String::from_utf16_lossy(&label[..length.max(0) as usize]),
     );
-    if item.itemState & ODS_FOCUS != 0 {
-        unsafe { DrawFocusRect(dc, &item.rcItem) };
+    unsafe { SetTextAlign(dc, TA_LEFT) };
+    if lock {
+        draw_lock(
+            dc,
+            item.rcItem.left + g.scale(14),
+            y - g.scale(2),
+            g.scale(20),
+            font_color,
+            fill_color,
+            layout_locked(),
+        );
     }
 }
 
 fn paint(window: HWND) {
-    let dpi = unsafe { GetDpiForWindow(window) }.max(96) as i32;
-    let scale = |value| value * dpi / 96;
-    unsafe {
-        let mut paint = PAINTSTRUCT::default();
-        let dc = BeginPaint(window, &mut paint);
-        let palette = appearance::current().palette();
-        let mut client = RECT::default();
-        GetClientRect(window, &mut client);
+    let g = Geometry::new(window);
+    let current = appearance::current();
+    let palette = current.palette();
+    buffered_paint(window, |dc, client| {
+        let text = |x, y, size, value: &str| {
+            draw_text(
+                dc,
+                g.scale(x),
+                g.scale(y),
+                g.scale(size),
+                palette.muted,
+                value,
+            );
+        };
+        let heading = |x, y, size, value: &str| {
+            draw_display(
+                dc,
+                g.scale(x),
+                g.scale(y),
+                g.scale(size),
+                palette.text,
+                value,
+            );
+        };
+        let panel = |x, y, width, height| {
+            rounded_surface(
+                dc,
+                g.rect(x, y, width, height),
+                g.scale(28),
+                palette.surface,
+                palette.edge,
+            );
+        };
         fill(dc, &client, palette.background);
+        unsafe { SetBkMode(dc, TRANSPARENT as i32) };
+        let brand = g.rect(MARGIN, 23, 35, 35);
+        rounded_surface(dc, brand, g.scale(18), palette.edge, palette.edge);
+        for (x, y) in [(9, 9), (19, 9), (9, 19), (19, 19)] {
+            let dot = g.rect(MARGIN + x, 23 + y, 7, 7);
+            fill(dc, &dot, palette.text);
+        }
+        heading(MARGIN + 47, 26, 23, "DeskTiles");
         fill(
             dc,
-            &RECT {
-                right: scale(158),
-                ..client
-            },
-            palette.sidebar,
+            &g.rect(MARGIN, 76, g.width - 2 * MARGIN, 1),
+            palette.edge,
         );
-        SetBkMode(dc, TRANSPARENT as i32);
-        draw_display(
+        fill(
             dc,
-            scale(20),
-            scale(24),
-            scale(21),
-            palette.text,
-            "DeskTiles",
+            &g.rect(MARGIN, g.height - 82, g.width - 2 * MARGIN, 1),
+            palette.edge,
+        );
+        text(
+            MARGIN,
+            g.height - 51,
+            13,
+            concat!("Version ", env!("CARGO_PKG_VERSION")),
         );
 
         if SETTINGS_OPEN.get() {
-            draw_display(
-                dc,
-                scale(188),
-                scale(20),
-                scale(29),
-                palette.text,
-                "Settings",
-            );
-            draw_text(dc, scale(188), scale(78), scale(17), palette.text, "Theme");
-            draw_text(
-                dc,
-                scale(188),
-                scale(165),
-                scale(17),
-                palette.text,
-                "Widget transparency",
-            );
-            draw_text(
-                dc,
-                scale(188),
-                scale(190),
-                scale(14),
-                palette.muted,
-                "Choose how much wallpaper shows through the tiles.",
-            );
-            draw_text(
-                dc,
-                scale(188),
-                scale(277),
-                scale(17),
-                palette.text,
-                "Updates",
+            let mid = g.width / 2 + 8;
+            let half = g.width / 2 - MARGIN - 8;
+            heading(MARGIN, 99, 35, "Settings");
+            panel(MARGIN, 173, half, 119);
+            heading(MARGIN + 20, 193, 19, "Theme");
+            panel(mid, 173, half, 119);
+            heading(mid + 20, 193, 19, "Widget transparency");
+
+            panel(MARGIN, 318, g.width - 2 * MARGIN, 151);
+            heading(MARGIN + 20, 338, 19, "Software updates");
+            text(
+                MARGIN + 20,
+                365,
+                14,
+                "Check for a new signed version of DeskTiles.",
             );
         } else {
-            draw_display(
-                dc,
-                scale(188),
-                scale(20),
-                scale(29),
-                palette.text,
-                "Desktop widgets",
+            let mask = visibility();
+            heading(MARGIN, 99, 35, "Desktop");
+            text(
+                MARGIN,
+                147,
+                15,
+                if layout_locked() {
+                    "Unlock the layout to move your widgets."
+                } else {
+                    "Drag your widgets into position, then lock the layout."
+                },
             );
-            draw_text(
-                dc,
-                scale(188),
-                scale(53),
-                scale(14),
-                palette.muted,
-                "Hover over a tile to unlock the layout, then drag it.",
-            );
-            for (index, caption) in [
-                "West Africa Time",
-                "Eastern Time · EST / EDT",
-                "Calendar date in Lagos",
+            for (index, (name, caption)) in [
+                ("Lagos clock", "West Africa Time"),
+                ("Toronto clock", "Eastern Time"),
+                ("Lagos date", "Calendar date in Lagos"),
             ]
             .into_iter()
             .enumerate()
             {
-                let top = 84 + index as i32 * 70;
-                let bounds = RECT {
-                    left: scale(188),
-                    top: scale(top),
-                    right: scale(600),
-                    bottom: scale(top + 60),
-                };
-                fill(dc, &bounds, palette.surface);
+                let (x, width) = g.card(index as i32);
+                panel(x, 190, width, 194);
+                let icon_bg = g.rect(x + 18, 208, 42, 42);
+                rounded_surface(dc, icon_bg, g.scale(18), palette.sidebar, palette.edge);
                 draw_widget_icon(
                     dc,
                     index,
-                    scale(205),
-                    scale(top + 15),
-                    scale(29),
+                    g.scale(x + 27),
+                    g.scale(217),
+                    g.scale(24),
                     palette.accent[index],
                 );
-                draw_text(
-                    dc,
-                    scale(272),
-                    scale(top + 33),
-                    scale(13),
-                    palette.muted,
-                    caption,
+                let visible = mask & (1 << index) != 0;
+                text(
+                    x + 70,
+                    220,
+                    13,
+                    if visible { "On desktop" } else { "Hidden" },
                 );
+                heading(x + 18, 265, 23, name);
+                text(x + 18, 296, 14, caption);
             }
         }
-        EndPaint(window, &paint);
-    }
+    });
 }
 
 fn status(window: HWND, text: &str) {
