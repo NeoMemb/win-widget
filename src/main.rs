@@ -6,6 +6,8 @@ mod clock;
 mod icons;
 #[cfg(windows)]
 mod manager;
+#[cfg(windows)]
+mod update;
 
 #[cfg(windows)]
 fn main() {
