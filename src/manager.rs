@@ -113,17 +113,18 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
     }
 }
 
-pub fn request_show() {
+pub fn request_show() -> bool {
     unsafe {
         let window = FindWindowW(CLASS, null());
-        if !window.is_null() {
-            let mut process = 0;
-            GetWindowThreadProcessId(window, &mut process);
-            if process != 0 {
-                AllowSetForegroundWindow(process);
-            }
-            PostMessageW(window, SHOW_MANAGER, 0, 0);
+        if window.is_null() {
+            return false;
         }
+        let mut process = 0;
+        GetWindowThreadProcessId(window, &mut process);
+        if process != 0 {
+            AllowSetForegroundWindow(process);
+        }
+        PostMessageW(window, SHOW_MANAGER, 0, 0) != 0
     }
 }
 

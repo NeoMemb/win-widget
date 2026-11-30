@@ -4,9 +4,9 @@ DeskTiles is a Windows desktop widget project. The native host runs the Lagos cl
 
 ## Download and build
 
-1. Open [Windows build](https://github.com/abuAbdur-rahman/win-widget/actions/workflows/windows.yml) and select a successful run on `main`.
-2. Download **DeskTiles-Windows-x64** from the run's artifacts.
-3. Extract the ZIP and run `desktiles.exe` on an x64 Windows machine.
+1. Open [GitHub Releases](https://github.com/abuAbdur-rahman/win-widget/releases) and download **DeskTiles-Windows-x64.zip** from the desired prerelease.
+2. If an older copy is running, right-click a widget and choose **Exit DeskTiles**.
+3. Extract the ZIP and run its `desktiles.exe` on x64 Windows. The manager opens on launch.
 
 To build locally on Windows, install stable Rust and the MSVC C++ Build Tools with a Windows SDK, then run `cargo build --locked --release`. The executable is `target/release/desktiles.exe`.
 

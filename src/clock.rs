@@ -36,7 +36,18 @@ pub fn run() -> io::Result<()> {
     }
     let already_running = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
     let result = if already_running {
-        crate::manager::request_show();
+        if !crate::manager::request_show() {
+            unsafe {
+                MessageBoxW(
+                    null_mut(),
+                    w!(
+                        "DeskTiles is already running, but its manager is unavailable. To switch builds, right-click a desktop widget, choose Exit DeskTiles, then launch this copy again."
+                    ),
+                    w!("DeskTiles"),
+                    MB_OK | MB_ICONINFORMATION,
+                );
+            }
+        }
         Ok(())
     } else {
         run_widgets()
