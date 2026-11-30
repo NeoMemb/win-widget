@@ -2,12 +2,13 @@ use std::io;
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Graphics::Gdi::{COLOR_WINDOW, DEFAULT_GUI_FONT, GetStockObject};
+use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
-use crate::clock::{LABELS, toggle_widget, visibility};
+use crate::clock::{LABELS, draw_text, toggle_widget, visibility};
+use crate::icons::{app_icon, draw_widget_icon};
 
 const CLASS: windows_sys::core::PCWSTR = w!("DeskTilesManager");
 const SHOW_MANAGER: u32 = WM_APP + 1;
@@ -21,7 +22,7 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
             lpszClassName: CLASS,
             lpfnWndProc: Some(window_proc),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            hIcon: LoadIconW(null_mut(), IDI_APPLICATION),
+            hIcon: app_icon(32),
             hbrBackground: (COLOR_WINDOW + 1) as _,
             ..Default::default()
         };
@@ -35,8 +36,8 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
             WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_OVERLAPPED,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            360,
-            255,
+            432,
+            385,
             null_mut(),
             null_mut(),
             instance,
@@ -46,7 +47,6 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
             return Err(io::Error::last_os_error());
         }
         let controls = [
-            (0, w!("STATIC"), w!("Show on desktop"), 0),
             (
                 1,
                 w!("BUTTON"),
@@ -99,10 +99,14 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
             null_mut(),
             0,
             0,
-            360 * dpi / 96,
-            255 * dpi / 96,
+            432 * dpi / 96,
+            385 * dpi / 96,
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
         );
+        let small_icon = app_icon(16);
+        if !small_icon.is_null() {
+            SendMessageW(window, WM_SETICON, ICON_SMALL as usize, small_icon as isize);
+        }
         layout(window);
         sync(window);
         Ok(window)
@@ -147,12 +151,11 @@ fn layout(window: HWND) {
     let dpi = unsafe { GetDpiForWindow(window) }.max(96) as i32;
     let scale = |value| value * dpi / 96;
     for (id, x, y, width, height) in [
-        (0, 20, 18, 300, 24),
-        (1, 20, 48, 300, 26),
-        (2, 20, 80, 300, 26),
-        (3, 20, 112, 300, 26),
-        (CLOSE, 20, 159, 95, 30),
-        (EXIT, 126, 159, 130, 30),
+        (1, 76, 83, 300, 24),
+        (2, 76, 153, 300, 24),
+        (3, 76, 223, 300, 24),
+        (CLOSE, 188, 299, 90, 30),
+        (EXIT, 288, 299, 118, 30),
     ] {
         unsafe {
             MoveWindow(
@@ -178,6 +181,7 @@ unsafe extern "system" fn window_proc(
         WM_CLOSE => {
             unsafe { ShowWindow(window, SW_HIDE) };
         }
+        WM_PAINT => paint(window),
         WM_DPICHANGED => unsafe {
             let bounds = &*(lparam as *const RECT);
             SetWindowPos(
@@ -204,4 +208,46 @@ unsafe extern "system" fn window_proc(
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
     0
+}
+
+fn paint(window: HWND) {
+    let dpi = unsafe { GetDpiForWindow(window) }.max(96) as i32;
+    let scale = |value| value * dpi / 96;
+    unsafe {
+        let mut paint = PAINTSTRUCT::default();
+        let dc = BeginPaint(window, &mut paint);
+        SetBkMode(dc, TRANSPARENT as i32);
+        let text = GetSysColor(COLOR_WINDOWTEXT);
+        let accent = GetSysColor(COLOR_HIGHLIGHT);
+        draw_text(dc, scale(24), scale(16), scale(27), text, "Desktop widgets");
+        draw_text(
+            dc,
+            scale(24),
+            scale(49),
+            scale(14),
+            text,
+            "Choose which widgets appear on your desktop.",
+        );
+
+        for (index, caption) in [
+            "West Africa Time",
+            "Eastern Time · EST / EDT",
+            "Calendar date in Lagos",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let top = 77 + index as i32 * 70;
+            let bounds = RECT {
+                left: scale(24),
+                top: scale(top),
+                right: scale(406),
+                bottom: scale(top + 60),
+            };
+            FrameRect(dc, &bounds, GetSysColorBrush(COLOR_3DSHADOW));
+            draw_widget_icon(dc, index, scale(37), scale(top + 17), scale(24), accent);
+            draw_text(dc, scale(95), scale(top + 32), scale(13), text, caption);
+        }
+        EndPaint(window, &paint);
+    }
 }

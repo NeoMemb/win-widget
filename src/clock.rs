@@ -265,13 +265,21 @@ fn paint_widget(window: HWND) {
                 40,
             ),
         };
-        draw_text(dc, scale(18), scale(14), scale(14), 0x00fa_d8aa, &label);
+        crate::icons::draw_widget_icon(
+            dc,
+            widget_index(window).unwrap_or(0),
+            scale(18),
+            scale(13),
+            scale(19),
+            0x00fa_d8aa,
+        );
+        draw_text(dc, scale(46), scale(14), scale(14), 0x00fa_d8aa, &label);
         draw_text(dc, scale(18), scale(40), scale(size), 0x00ff_ffff, &value);
         EndPaint(window, &paint);
     }
 }
 
-fn draw_text(dc: HDC, x: i32, y: i32, size: i32, color: COLORREF, text: &str) {
+pub fn draw_text(dc: HDC, x: i32, y: i32, size: i32, color: COLORREF, text: &str) {
     let text: Vec<u16> = text.encode_utf16().collect();
     unsafe {
         let font = CreateFontW(

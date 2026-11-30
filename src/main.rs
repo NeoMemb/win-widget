@@ -3,6 +3,8 @@
 #[cfg(windows)]
 mod clock;
 #[cfg(windows)]
+mod icons;
+#[cfg(windows)]
 mod manager;
 
 #[cfg(windows)]
