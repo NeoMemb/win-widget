@@ -1,9 +1,12 @@
+use std::cell::RefCell;
 use std::io;
 use std::ptr::{null, null_mut};
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
@@ -11,12 +14,26 @@ use crate::clock::{
     LABELS, draw_text, layout_locked, toggle_layout_lock, toggle_widget, visibility,
 };
 use crate::icons::{app_icon, draw_widget_icon};
+use crate::update::{self, Available, Event};
 
 const CLASS: windows_sys::core::PCWSTR = w!("DeskTilesManager");
 const SHOW_MANAGER: u32 = WM_APP + 1;
 const CLOSE: usize = 4;
 const EXIT: usize = 5;
 const LOCK: usize = 6;
+const UPDATE: usize = 7;
+const UPDATE_STATUS: usize = 8;
+const UPDATE_TIMER: usize = 2;
+
+enum UpdateState {
+    Idle,
+    Pending(Receiver<Event>),
+    Available(Available),
+}
+
+thread_local! {
+    static UPDATE_STATE: RefCell<UpdateState> = const { RefCell::new(UpdateState::Idle) };
+}
 
 pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
     unsafe {
@@ -40,7 +57,7 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             432,
-            428,
+            519,
             null_mut(),
             null_mut(),
             instance,
@@ -74,6 +91,8 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
                 w!("Lock widget layout"),
                 WS_TABSTOP | BS_AUTOCHECKBOX as u32,
             ),
+            (UPDATE, w!("BUTTON"), w!("Check for updates"), WS_TABSTOP),
+            (UPDATE_STATUS, w!("STATIC"), w!(""), 0),
             (CLOSE, w!("BUTTON"), w!("Close"), WS_TABSTOP),
             (EXIT, w!("BUTTON"), w!("Exit DeskTiles"), WS_TABSTOP),
         ];
@@ -109,7 +128,7 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
             0,
             0,
             432 * dpi / 96,
-            428 * dpi / 96,
+            519 * dpi / 96,
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
         );
         let small_icon = app_icon(16);
@@ -118,6 +137,7 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
         }
         layout(window);
         sync(window);
+        status(window, concat!("DeskTiles ", env!("CARGO_PKG_VERSION")));
         Ok(window)
     }
 }
@@ -174,8 +194,10 @@ fn layout(window: HWND) {
         (2, 76, 153, 300, 24),
         (3, 76, 223, 300, 24),
         (LOCK, 24, 294, 370, 26),
-        (CLOSE, 188, 342, 90, 30),
-        (EXIT, 288, 342, 118, 30),
+        (UPDATE, 24, 329, 164, 30),
+        (UPDATE_STATUS, 24, 369, 382, 43),
+        (CLOSE, 188, 433, 90, 30),
+        (EXIT, 288, 433, 118, 30),
     ] {
         unsafe {
             MoveWindow(
@@ -202,6 +224,7 @@ unsafe extern "system" fn window_proc(
             unsafe { ShowWindow(window, SW_HIDE) };
         }
         WM_PAINT => paint(window),
+        WM_TIMER if wparam == UPDATE_TIMER => poll_update(window),
         WM_DPICHANGED => unsafe {
             let bounds = &*(lparam as *const RECT);
             SetWindowPos(
@@ -223,6 +246,7 @@ unsafe extern "system" fn window_proc(
                 unsafe { ShowWindow(window, SW_HIDE) };
             }
             LOCK => toggle_layout_lock(),
+            UPDATE => update_button(window),
             EXIT => unsafe { PostQuitMessage(0) },
             _ => {}
         },
@@ -270,5 +294,83 @@ fn paint(window: HWND) {
             draw_text(dc, scale(95), scale(top + 32), scale(13), text, caption);
         }
         EndPaint(window, &paint);
+    }
+}
+
+fn status(window: HWND, text: &str) {
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe { SetDlgItemTextW(window, UPDATE_STATUS as i32, wide.as_ptr()) };
+}
+
+fn update_button(window: HWND) {
+    let state = UPDATE_STATE.with(|state| state.replace(UpdateState::Idle));
+    let receiver = match state {
+        UpdateState::Idle => {
+            status(window, "Checking for updates…");
+            update::check()
+        }
+        UpdateState::Available(update) => {
+            status(window, "Downloading the signed installer…");
+            update::download(update)
+        }
+        UpdateState::Pending(_) => {
+            UPDATE_STATE.with(|slot| slot.replace(state));
+            return;
+        }
+    };
+    unsafe {
+        if SetTimer(window, UPDATE_TIMER, 150, None) == 0 {
+            status(window, "Could not start the update check. Try again.");
+            return;
+        }
+        EnableWindow(GetDlgItem(window, UPDATE as i32), 0);
+    }
+    UPDATE_STATE.with(|slot| slot.replace(UpdateState::Pending(receiver)));
+}
+
+fn poll_update(window: HWND) {
+    let event = UPDATE_STATE.with(|slot| {
+        let state = slot.borrow();
+        let UpdateState::Pending(receiver) = &*state else {
+            return None;
+        };
+        match receiver.try_recv() {
+            Ok(event) => Some(event),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                Some(Event::Failed("Update check ended. Try again.".into()))
+            }
+        }
+    });
+    let Some(event) = event else { return };
+    if let Event::Status(text) = event {
+        status(window, text);
+        return;
+    }
+    unsafe {
+        KillTimer(window, UPDATE_TIMER);
+        SetDlgItemTextW(window, UPDATE as i32, w!("Check for updates"));
+        EnableWindow(GetDlgItem(window, UPDATE as i32), 1);
+    }
+    UPDATE_STATE.with(|slot| slot.replace(UpdateState::Idle));
+    match event {
+        Event::Current => status(window, "No newer signed update is available."),
+        Event::Available(update) => {
+            status(
+                window,
+                &format!("Version {} is available.", update.version()),
+            );
+            unsafe { SetDlgItemTextW(window, UPDATE as i32, w!("Install update")) };
+            UPDATE_STATE.with(|slot| slot.replace(UpdateState::Available(update)));
+        }
+        Event::Ready(path) => match std::process::Command::new(path).arg("/S").spawn() {
+            Ok(_) => status(
+                window,
+                "Installer started. DeskTiles will reopen after the update.",
+            ),
+            Err(error) => status(window, &format!("Could not launch installer: {error}")),
+        },
+        Event::Failed(error) => status(window, &error),
+        Event::Status(_) => {}
     }
 }
