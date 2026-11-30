@@ -14,7 +14,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up stable Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - name: Check formatting
@@ -23,7 +23,7 @@ jobs:
         run: cargo +stable clippy --locked --all-targets -- -D warnings
       - name: Build Windows executable
         run: cargo +stable build --locked --release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: DeskTiles-Windows-x64
           path: target/release/desktiles.exe
