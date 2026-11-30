@@ -1,11 +1,21 @@
 # DeskTiles
 
-A Windows desktop widget concept with one per-user host, a separate manager and a local MCP interface. Open `index.html` for the manager and `desktop.html` for the Windows desktop simulation. Serve the folder from a local static server to share visibility settings across both pages. All four widgets are visible on a fresh launch. Clocks and the Lagos date are live. Media controls and Show Desktop are simulated.
+DeskTiles is a Windows desktop widget project. The first native build is a Lagos clock that runs in the signed-in Windows session. It starts in the top-right corner of the primary display. Right-click the clock and select **Exit DeskTiles** to close it.
 
-## Next native milestone
+## Download and build
 
-Use Rust and the Microsoft `windows` crate to prove that a single widget stays visible after the Windows 11 24H2 three-finger Show Desktop gesture, Win+D and the taskbar Show Desktop button. Verify a foreground app covers it normally and the clock recovers after Explorer restarts. Use Rainmeter’s On Desktop mode and its 24H2 fix as behavior references.
+1. Open [Windows build](https://github.com/abuAbdur-rahman/win-widget/actions/workflows/windows.yml) and select a successful run on `main`.
+2. Download **DeskTiles-Windows-x64** from the run's artifacts.
+3. Extract the ZIP and run `desktiles.exe` on an x64 Windows machine.
 
-Use Tauri for the manager if we keep the HTML/CSS interface. GPUI is an option for a Rust-rendered manager. Both require separate Windows shell work for widget placement and Show Desktop behavior. After the native test passes, connect the manager and an on-demand stdio MCP server to the shared host. Add media session controls after the clock and date.
+To build locally on Windows, install stable Rust and the MSVC C++ Build Tools with a Windows SDK, then run `cargo build --locked --release`. The executable is `target/release/desktiles.exe`.
 
-See [RESEARCH.md](RESEARCH.md) for the Windows shell findings and framework decision.
+## Windows 11 validation
+
+On a Windows 11 24H2 machine with a precision touchpad, launch the clock and cover it with an ordinary application. Test the three-finger Show Desktop gesture, Win+D, and the taskbar Show Desktop button. For each, check that the clock appears and the restored application covers it again. Restart Windows Explorer from Task Manager and check that the clock returns. Also check the right-click exit menu, display scaling, and sleep and resume. Record the Windows build and any flicker. CI compiles the executable. These desktop checks require an interactive Windows session.
+
+## Browser previews and planned components
+
+Serve this folder from a local static server and open `index.html` for the manager or `desktop.html` for the desktop simulation. The previews share visibility settings, show live clocks and the Lagos date, and simulate media controls and Show Desktop.
+
+The Tauri manager, shared host operations, MCP server, and remaining native widgets are planned. See [RESEARCH.md](RESEARCH.md) for the architecture and shell research.

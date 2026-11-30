@@ -1,0 +1,17 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(windows)]
+mod clock;
+
+#[cfg(windows)]
+fn main() {
+    if let Err(error) = clock::run() {
+        clock::report_error(&error);
+    }
+}
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("DeskTiles requires Windows.");
+    std::process::exit(1);
+}
