@@ -2,6 +2,8 @@
 
 #[cfg(windows)]
 mod clock;
+#[cfg(windows)]
+mod manager;
 
 #[cfg(windows)]
 fn main() {

@@ -17,12 +17,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
 const EXIT: usize = 10;
+const MANAGE: usize = 11;
 const TIMER: usize = 1;
-const LABELS: [windows_sys::core::PCWSTR; 3] =
+pub const LABELS: [windows_sys::core::PCWSTR; 3] =
     [w!("Lagos clock"), w!("Toronto clock"), w!("Lagos date")];
 
 thread_local! {
     static WINDOWS: Cell<[HWND; 3]> = const { Cell::new([null_mut(); 3]) };
+    static MANAGER: Cell<HWND> = const { Cell::new(null_mut()) };
     static VISIBLE: Cell<u8> = const { Cell::new(0b111) };
 }
 
@@ -34,6 +36,7 @@ pub fn run() -> io::Result<()> {
     }
     let already_running = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
     let result = if already_running {
+        crate::manager::request_show();
         Ok(())
     } else {
         run_widgets()
@@ -89,11 +92,16 @@ fn run_widgets() -> io::Result<()> {
             return Err(io::Error::last_os_error());
         }
 
+        let manager = crate::manager::create(instance)?;
+        MANAGER.set(manager);
+        crate::manager::show(manager);
+
         let mut message = MSG::default();
         loop {
             match GetMessageW(&mut message, null_mut(), 0, 0) {
                 -1 => return Err(io::Error::last_os_error()),
                 0 => return Ok(()),
+                _ if IsWindowVisible(manager) != 0 && IsDialogMessageW(manager, &message) != 0 => {}
                 _ => {
                     TranslateMessage(&message);
                     DispatchMessageW(&message);
@@ -305,9 +313,7 @@ fn show_menu(window: HWND) {
         let visible = VISIBLE.get();
         for (index, label) in LABELS.into_iter().enumerate() {
             let bit = 1 << index;
-            let flags = if visible == bit {
-                MF_CHECKED | MF_GRAYED
-            } else if visible & bit != 0 {
+            let flags = if visible & bit != 0 {
                 MF_CHECKED
             } else {
                 MF_UNCHECKED
@@ -315,6 +321,7 @@ fn show_menu(window: HWND) {
             AppendMenuW(menu, MF_STRING | flags, index + 1, label);
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        AppendMenuW(menu, MF_STRING, MANAGE, w!("Open DeskTiles"));
         AppendMenuW(menu, MF_STRING, EXIT, w!("Exit DeskTiles"));
         let mut point = POINT::default();
         if GetCursorPos(&mut point) != 0 {
@@ -331,23 +338,29 @@ fn show_menu(window: HWND) {
                 EXIT => {
                     PostMessageW(window, WM_CLOSE, 0, 0);
                 }
-                item @ 1..=3 => {
-                    let next = VISIBLE.get() ^ (1 << (item - 1));
-                    if next != 0 {
-                        match save_visibility(next) {
-                            Ok(()) => {
-                                VISIBLE.set(next);
-                                update_desktop();
-                            }
-                            Err(error) => show_error("Could not save widget visibility.", &error),
-                        }
-                    }
-                }
+                MANAGE => crate::manager::show(MANAGER.get()),
+                item @ 1..=3 => toggle_widget(item - 1),
                 _ => {}
             }
         }
         DestroyMenu(menu);
     }
+}
+
+pub fn visibility() -> u8 {
+    VISIBLE.get()
+}
+
+pub fn toggle_widget(index: usize) {
+    let next = visibility() ^ (1 << index);
+    match save_visibility(next) {
+        Ok(()) => {
+            VISIBLE.set(next);
+            update_desktop();
+        }
+        Err(error) => show_error("Could not save widget visibility.", &error),
+    }
+    crate::manager::sync(MANAGER.get());
 }
 
 fn visibility_path() -> io::Result<std::path::PathBuf> {
@@ -364,7 +377,7 @@ fn load_visibility() -> u8 {
         .and_then(std::fs::read)
         .ok()
         .and_then(|bytes| match bytes.as_slice() {
-            [mask @ 1..=7] => Some(*mask),
+            [mask @ 0..=7] => Some(*mask),
             _ => None,
         })
         .unwrap_or(0b111)
