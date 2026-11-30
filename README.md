@@ -1,6 +1,6 @@
 # DeskTiles
 
-DeskTiles is a Windows desktop widget project. The first native build is a Lagos clock that runs in the signed-in Windows session. It starts in the top-right corner of the primary display. Right-click the clock and select **Exit DeskTiles** to close it.
+DeskTiles is a Windows desktop widget project. The native host runs the Lagos clock, Toronto clock, and Lagos date in the signed-in Windows session. They start in the top-right corner of the primary display. Right-click a widget to change visibility or select **Exit DeskTiles**. DeskTiles remembers visibility for the next launch and keeps one widget available for the menu.
 
 ## Download and build
 
@@ -18,4 +18,4 @@ On a Windows 11 24H2 machine with a precision touchpad, launch the clock and cov
 
 Serve this folder from a local static server and open `index.html` for the manager or `desktop.html` for the desktop simulation. The previews share visibility settings, show live clocks and the Lagos date, and simulate media controls and Show Desktop.
 
-The Tauri manager, shared host operations, MCP server, and remaining native widgets are planned. See [RESEARCH.md](RESEARCH.md) for the architecture and shell research.
+The Tauri manager, local MCP server, and native Now Playing widget are planned. See [RESEARCH.md](RESEARCH.md) for the architecture and shell research.
