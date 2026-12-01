@@ -36,7 +36,8 @@ const OPAQUE: usize = 13;
 const GLASS: usize = 14;
 const CLEAR: usize = 15;
 const MUSIC: usize = 16;
-const WIDGETS: [usize; 4] = [1, 2, 3, MUSIC];
+const SYSTEM: usize = 17;
+const WIDGETS: [usize; 5] = [1, 2, 3, MUSIC, SYSTEM];
 
 thread_local! {
     static STATUS_FONT: Cell<HFONT> = const { Cell::new(null_mut()) };
@@ -133,6 +134,12 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
                 MUSIC,
                 w!("BUTTON"),
                 LABELS[3],
+                WS_TABSTOP | BS_OWNERDRAW as u32,
+            ),
+            (
+                SYSTEM,
+                w!("BUTTON"),
+                LABELS[4],
                 WS_TABSTOP | BS_OWNERDRAW as u32,
             ),
             (
@@ -298,9 +305,14 @@ impl Geometry {
         }
     }
 
-    fn card(&self, index: i32) -> (i32, i32) {
-        let width = (self.width - 2 * MARGIN - 3 * GAP) / 4;
-        (MARGIN + index * (width + GAP), width)
+    fn card(&self, index: usize) -> (i32, i32, i32) {
+        let (columns, column, top) = if index < 3 {
+            (3, index as i32, 180)
+        } else {
+            (2, index as i32 - 3, 331)
+        };
+        let width = (self.width - 2 * MARGIN - (columns - 1) * GAP) / columns;
+        (MARGIN + column * (width + GAP), top, width)
     }
 }
 
@@ -354,8 +366,8 @@ fn layout(window: HWND) {
         (EXIT, g.width - 148, footer, 112, 38),
     ];
     for (index, id) in WIDGETS.into_iter().enumerate() {
-        let (x, width) = g.card(index as i32);
-        controls.push((id, x + 18, 328, (width - 36).max(1), 38));
+        let (x, top, width) = g.card(index);
+        controls.push((id, x + 18, top + 90, (width - 36).max(1), 38));
     }
     for (id, x, y, width, height) in controls {
         let rect = g.rect(x, y, width, height);
@@ -458,12 +470,10 @@ unsafe extern "system" fn window_proc(
             update_font(window);
         },
         WM_COMMAND => match wparam & 0xffff {
-            id @ (1..=3 | MUSIC) => {
-                toggle_widget(if id == MUSIC {
-                    crate::media::INDEX
-                } else {
-                    id - 1
-                });
+            id @ (1..=3 | MUSIC | SYSTEM) => {
+                if let Some(index) = WIDGETS.iter().position(|&widget| widget == id) {
+                    toggle_widget(index);
+                }
             }
             CLOSE => {
                 unsafe { ShowWindow(window, SW_HIDE) };
@@ -532,7 +542,7 @@ fn draw_button(window: HWND, item: &DRAWITEMSTRUCT) {
         id @ OPAQUE..=CLEAR => current.opacity == OPACITIES[id - OPAQUE],
         _ => false,
     };
-    let is_in_panel = matches!(id, 1..=3 | MUSIC | LIGHT | DARK | OPAQUE..=CLEAR | UPDATE);
+    let is_in_panel = matches!(id, 1..=3 | MUSIC | SYSTEM | LIGHT | DARK | OPAQUE..=CLEAR | UPDATE);
     let dc = item.hDC;
     let g = Geometry::new(window);
     let accent = if current.light {
@@ -698,31 +708,32 @@ fn paint(window: HWND) {
                 ("Toronto clock", "Eastern Time"),
                 ("Lagos date", "Calendar date in Lagos"),
                 ("Now Playing", "Music and playback"),
+                ("System", "CPU, memory, and system drive"),
             ]
             .into_iter()
             .enumerate()
             {
-                let (x, width) = g.card(index as i32);
-                panel(x, 190, width, 194);
-                let icon_bg = g.rect(x + 18, 208, 42, 42);
+                let (x, top, width) = g.card(index);
+                panel(x, top, width, 138);
+                let icon_bg = g.rect(x + 18, top + 15, 42, 42);
                 rounded_surface(dc, icon_bg, g.scale(18), palette.sidebar, palette.edge);
                 draw_widget_icon(
                     dc,
                     index,
                     g.scale(x + 27),
-                    g.scale(217),
+                    g.scale(top + 24),
                     g.scale(24),
                     palette.accent[index],
                 );
                 let visible = mask & (1 << index) != 0;
                 text(
                     x + 70,
-                    220,
+                    top + 44,
                     13,
                     if visible { "On desktop" } else { "Hidden" },
                 );
-                heading(x + 18, 265, 20, name);
-                text(x + 18, 296, 13, caption);
+                heading(x + 72, top + 21, 20, name);
+                text(x + 18, top + 65, 13, caption);
             }
         }
     });

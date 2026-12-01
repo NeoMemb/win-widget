@@ -8,6 +8,10 @@ In the manager’s **Settings**, select **Light** or **Dark** and choose a widge
 
 In **Desktop**, choose **Show Now Playing**, then start music in an app that exposes a Windows media session. DeskTiles uses the current session’s track, artist, artwork, and playback controls. Available actions depend on the player.
 
+## System
+
+The System card shows CPU utilization, physical memory usage, and occupied space on the Windows system drive. It samples once per second while enabled. The System and Now Playing cards are 364 × 176 logical pixels, the width of two square tiles plus the gap. Enable or hide them in Desktop and drag them with the layout unlocked.
+
 ## Download and build
 
 1. Open [GitHub Releases](https://github.com/abuAbdur-rahman/win-widget/releases) and download **DeskTiles-Windows-x64.zip** from the desired prerelease.

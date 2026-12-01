@@ -8,9 +8,9 @@ use crate::clock::{draw_display, draw_text};
 use crate::icons::{draw_widget_icon, rounded_surface};
 use crate::media::{self, ART_SIZE, Action};
 
-const CONTROL_TOP: i32 = 126;
+const CONTROL_TOP: i32 = 117;
 const CONTROL_SIZE: i32 = 33;
-const LEFT: [i32; 3] = [24, 71, 118];
+const LEFT: [i32; 3] = [142, 189, 236];
 
 pub fn action_at_cursor(window: HWND) -> Option<Action> {
     let mut cursor = POINT::default();
@@ -41,7 +41,7 @@ pub fn paint(window: HWND, dc: HDC, palette: &Palette) {
         bottom: s(y + height),
     };
     media::with_track(|track| {
-        let art = rect(17, 17, 44, 44);
+        let art = rect(18, 34, 108, 108);
         if let Some(image) = track
             .art
             .as_ref()
@@ -53,25 +53,30 @@ pub fn paint(window: HWND, dc: HDC, palette: &Palette) {
             draw_widget_icon(
                 dc,
                 media::INDEX,
-                s(27),
-                s(27),
-                s(24),
+                s(55),
+                s(71),
+                s(34),
                 palette.accent[media::INDEX],
             );
         }
-        draw_text(dc, s(70), s(42), s(11), palette.muted, "NOW PLAYING");
+        draw_text(dc, s(142), s(29), s(11), palette.muted, "NOW PLAYING");
         let title = if track.title.is_empty() {
             "Nothing playing".to_owned()
         } else {
-            shortened(&track.title, 16)
+            track.title.clone()
         };
         let artist = if track.artist.is_empty() && track.title.is_empty() {
             "Start music in a player".to_owned()
         } else {
-            shortened(&track.artist, 23)
+            track.artist.clone()
         };
-        draw_display(dc, s(17), s(73), s(17), palette.text, &title);
-        draw_text(dc, s(17), s(98), s(12), palette.muted, &artist);
+        let state = unsafe { SaveDC(dc) };
+        if state != 0 {
+            unsafe { IntersectClipRect(dc, s(142), s(52), s(342), s(108)) };
+            draw_display(dc, s(142), s(54), s(22), palette.text, &title);
+            draw_text(dc, s(142), s(84), s(14), palette.muted, &artist);
+            unsafe { RestoreDC(dc, state) };
+        }
 
         for (index, left) in LEFT.into_iter().enumerate() {
             let active = track.enabled[index];
@@ -106,15 +111,6 @@ pub fn paint(window: HWND, dc: HDC, palette: &Palette) {
             );
         }
     });
-}
-
-fn shortened(text: &str, limit: usize) -> String {
-    let mut chars = text.chars();
-    let mut result: String = chars.by_ref().take(limit).collect();
-    if chars.next().is_some() {
-        result.push('…');
-    }
-    result
 }
 
 fn paint_art(dc: HDC, bounds: RECT, image: &[u8]) {

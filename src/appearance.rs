@@ -31,7 +31,7 @@ pub struct Palette {
     pub edge: COLORREF,
     pub text: COLORREF,
     pub muted: COLORREF,
-    pub accent: [COLORREF; 4],
+    pub accent: [COLORREF; 5],
 }
 
 impl Appearance {
@@ -44,7 +44,13 @@ impl Appearance {
                 edge: 0x00df_d6cc,
                 text: 0x002f_2016,
                 muted: 0x0066_5243,
-                accent: [0x002e_458f, 0x00a1_590b, 0x009c_3978, 0x0040_287c],
+                accent: [
+                    0x002e_458f,
+                    0x00a1_590b,
+                    0x009c_3978,
+                    0x0040_287c,
+                    0x0051_5c12,
+                ],
             }
         } else {
             Palette {
@@ -54,7 +60,13 @@ impl Appearance {
                 edge: 0x0058_4237,
                 text: 0x00f9_f4ef,
                 muted: 0x00d5_c2b4,
-                accent: [0x0088_b8ff, 0x00ff_c97f, 0x00fa_bcda, 0x00bb_b7ff],
+                accent: [
+                    0x0088_b8ff,
+                    0x00ff_c97f,
+                    0x00fa_bcda,
+                    0x00bb_b7ff,
+                    0x00c5_f4a2,
+                ],
             }
         }
     }

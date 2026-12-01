@@ -66,6 +66,12 @@ pub fn draw_widget_icon(dc: HDC, index: usize, x: i32, y: i32, size: i32, color:
                 Ellipse(dc, west.x, west.y, east.x, east.y);
                 line(&[(3, 12), (21, 12)]);
             }
+            4 => {
+                line(&[(3, 17), (3, 7)]);
+                line(&[(3, 17), (21, 17)]);
+                line(&[(6, 13), (10, 9), (13, 12)]);
+                line(&[(13, 12), (19, 6)]);
+            }
             3 => {
                 let low = point(5, 15);
                 let high = point(15, 12);
