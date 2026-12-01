@@ -9,6 +9,7 @@ use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
@@ -48,6 +49,7 @@ enum UpdateState {
     Idle,
     Pending(Receiver<Event>),
     Available(Available),
+    Manual(semver::Version),
 }
 
 thread_local! {
@@ -688,7 +690,7 @@ fn paint(window: HWND) {
                 MARGIN + 20,
                 365,
                 14,
-                "Check for a new signed version of DeskTiles.",
+                "Check for a newer version of DeskTiles.",
             );
         } else {
             let mask = visibility();
@@ -755,6 +757,28 @@ fn update_button(window: HWND) {
             status(window, "Downloading the signed installer…");
             update::download(update)
         }
+        UpdateState::Manual(version) => {
+            let url: Vec<u16> = update::release_url(&version)
+                .encode_utf16()
+                .chain([0])
+                .collect();
+            unsafe {
+                if ShellExecuteW(
+                    window,
+                    w!("open"),
+                    url.as_ptr(),
+                    null(),
+                    null(),
+                    SW_SHOWNORMAL,
+                ) as isize
+                    <= 32
+                {
+                    status(window, "Could not open GitHub Releases in your browser.");
+                }
+                SetDlgItemTextW(window, UPDATE as i32, w!("Check for updates"));
+            }
+            return;
+        }
         UpdateState::Pending(_) => {
             UPDATE_STATE.with(|slot| slot.replace(state));
             return;
@@ -796,7 +820,13 @@ fn poll_update(window: HWND) {
     }
     UPDATE_STATE.with(|slot| slot.replace(UpdateState::Idle));
     match event {
-        Event::Current => status(window, "No newer signed update is available."),
+        Event::Current => status(window, "You’re up to date on this release channel."),
+        Event::NoReleases => status(window, "No releases are published for this channel."),
+        Event::Manual { version, reason } => {
+            status(window, &format!("Version {version} is available. {reason}"));
+            unsafe { SetDlgItemTextW(window, UPDATE as i32, w!("Open release page")) };
+            UPDATE_STATE.with(|slot| slot.replace(UpdateState::Manual(version)));
+        }
         Event::Available(update) => {
             status(
                 window,
