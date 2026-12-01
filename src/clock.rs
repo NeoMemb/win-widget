@@ -20,14 +20,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
 use crate::appearance::{self, Appearance, OPACITIES};
-use crate::media;
+use crate::{media, system_tile};
 
 const EXIT: usize = 10;
 const MANAGE: usize = 11;
 const TIMER: usize = 1;
 const TOGGLE_LOCK: usize = 12;
 const TILE_SIZE: i32 = 176;
-pub const WIDGET_COUNT: usize = 4;
+pub const WIDGET_COUNT: usize = 5;
 
 #[derive(Clone, Copy)]
 struct Layout {
@@ -51,6 +51,7 @@ pub const LABELS: [windows_sys::core::PCWSTR; WIDGET_COUNT] = [
     w!("Toronto clock"),
     w!("Lagos date"),
     w!("Now playing"),
+    w!("System"),
 ];
 
 thread_local! {
@@ -195,6 +196,9 @@ unsafe extern "system" fn window_proc(
             }
             let second = DateTime::<Utc>::from(SystemTime::now()).timestamp();
             if LAST_SECOND.replace(second) != second {
+                if visibility() & (1 << system_tile::INDEX) != 0 {
+                    system_tile::sample();
+                }
                 repaint_widgets();
             }
         }
@@ -205,17 +209,18 @@ unsafe extern "system" fn window_proc(
         }
         WM_DPICHANGED => unsafe {
             let bounds = &*(lparam as *const RECT);
-            let size = TILE_SIZE * (wparam as u16) as i32 / 96;
-            SetWindowPos(
-                window,
-                null_mut(),
-                bounds.left,
-                bounds.top,
-                size,
-                size,
-                SWP_NOACTIVATE | SWP_NOZORDER,
-            );
-            round_window(window);
+            let point = POINT {
+                x: bounds.left,
+                y: bounds.top,
+            };
+            if let Some(index) = widget_index(window) {
+                let center = POINT {
+                    x: point.x + (bounds.right - bounds.left) / 2,
+                    y: point.y + (bounds.bottom - bounds.top) / 2,
+                };
+                let size = tile_size(index, (wparam as u16) as i32);
+                place_widget(window, point, work_area(center), size);
+            }
         },
         WM_SETCURSOR if over_lock(window) || media_action(window).is_some() || !layout_locked() => {
             let cursor = if over_lock(window) || media_action(window).is_some() {
@@ -273,17 +278,29 @@ fn work_area(point: POINT) -> RECT {
     }
 }
 
-fn place_widget(window: HWND, point: POINT, area: RECT) {
-    let size = unsafe { GetDpiForWindow(window) }.max(96) as i32 * TILE_SIZE / 96;
-    let x = point.x.clamp(area.left, (area.right - size).max(area.left));
-    let y = point.y.clamp(area.top, (area.bottom - size).max(area.top));
+fn tile_size(index: usize, dpi: i32) -> (i32, i32) {
+    let width = if index >= media::INDEX {
+        2 * TILE_SIZE + 12
+    } else {
+        TILE_SIZE
+    };
+    (width * dpi / 96, TILE_SIZE * dpi / 96)
+}
+
+fn place_widget(window: HWND, point: POINT, area: RECT, (width, height): (i32, i32)) {
+    let x = point
+        .x
+        .clamp(area.left, (area.right - width).max(area.left));
+    let y = point
+        .y
+        .clamp(area.top, (area.bottom - height).max(area.top));
     unsafe {
         let mut bounds = RECT::default();
         GetWindowRect(window, &mut bounds);
-        let resize = bounds.right - bounds.left != size || bounds.bottom - bounds.top != size;
+        let resize = bounds.right - bounds.left != width || bounds.bottom - bounds.top != height;
         let flags = SWP_NOACTIVATE | SWP_NOZORDER;
         if resize {
-            SetWindowPos(window, null_mut(), x, y, size, size, flags);
+            SetWindowPos(window, null_mut(), x, y, width, height, flags);
             round_window(window);
         } else if bounds.left != x || bounds.top != y {
             SetWindowPos(window, null_mut(), x, y, 0, 0, flags | SWP_NOSIZE);
@@ -292,16 +309,29 @@ fn place_widget(window: HWND, point: POINT, area: RECT) {
 }
 
 fn position_widget(window: HWND, index: usize) {
-    let size = unsafe { GetDpiForWindow(window) }.max(96) as i32 * TILE_SIZE / 96;
+    let dpi = unsafe { GetDpiForWindow(window) }.max(96) as i32;
+    let (width, height) = tile_size(index, dpi);
+    let (square, _) = tile_size(0, dpi);
+    let gap = 12 * dpi / 96;
+    let margin = 24 * dpi / 96;
     let saved = LAYOUT.get().positions[index];
     let area = work_area(saved.unwrap_or_default());
-    let columns = ((area.bottom - area.top - 24) / (size + 12)).max(1);
-    let slot = index as i32;
+    let rows = ((area.bottom - area.top - margin + gap) / (height + gap)).max(1);
+    let index = index as i32;
+    let (column, row) = if index < media::INDEX as i32 {
+        (index / rows, index % rows)
+    } else {
+        let wide = index - media::INDEX as i32;
+        (
+            (media::INDEX as i32 + rows - 1) / rows + 2 * (wide / rows),
+            wide % rows,
+        )
+    };
     let point = saved.unwrap_or(POINT {
-        x: area.right - size - 24 - (slot / columns) * (size + 12),
-        y: area.top + 24 + (slot % columns) * (size + 12),
+        x: area.right - width - margin - column * (square + gap),
+        y: area.top + margin + row * (height + gap),
     });
-    place_widget(window, point, area);
+    place_widget(window, point, area, (width, height));
 }
 
 fn round_window(window: HWND) {
@@ -351,7 +381,10 @@ fn move_drag(window: HWND) {
                 x: drag.origin.x + cursor.x - drag.cursor.x,
                 y: drag.origin.y + cursor.y - drag.cursor.y,
             };
-            place_widget(window, point, work_area(cursor));
+            if let Some(index) = widget_index(window) {
+                let dpi = unsafe { GetDpiForWindow(window) }.max(96) as i32;
+                place_widget(window, point, work_area(cursor), tile_size(index, dpi));
+            }
         }
     }
 }
@@ -512,9 +545,16 @@ fn paint_widget(window: HWND) {
                 layout_locked(),
             );
         }
-        if index == media::INDEX {
-            crate::media_tile::paint(window, dc, &palette);
-            return;
+        match index {
+            media::INDEX => {
+                crate::media_tile::paint(window, dc, &palette);
+                return;
+            }
+            system_tile::INDEX => {
+                system_tile::paint(dc, &palette, dpi);
+                return;
+            }
+            _ => {}
         }
         let now = DateTime::<Utc>::from(SystemTime::now());
         let (label, value, size) = match widget_index(window) {
@@ -686,6 +726,9 @@ pub fn toggle_widget(index: usize) {
             if index == media::INDEX {
                 media::set_visible(next & (1 << index) != 0);
             }
+            if index == system_tile::INDEX {
+                system_tile::reset_cpu();
+            }
             update_desktop();
         }
         Err(error) => show_error("Could not save widget visibility.", &error),
@@ -791,10 +834,10 @@ fn load_visibility() -> u8 {
         .and_then(std::fs::read)
         .ok()
         .and_then(|bytes| match bytes.as_slice() {
-            [mask @ 0..=15] => Some(*mask),
+            [mask @ 0..=31] => Some(*mask),
             _ => None,
         })
-        .unwrap_or(0b111)
+        .unwrap_or(0b1_0111)
 }
 
 fn save_visibility(mask: u8) -> io::Result<()> {

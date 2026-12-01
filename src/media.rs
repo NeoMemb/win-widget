@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Graphics::Imaging::*;
 use windows::Media::Control::{
@@ -27,7 +27,7 @@ impl Action {
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Track {
-    source: String,
+    generation: u64,
     pub title: String,
     pub artist: String,
     pub art: Option<Vec<u8>>,
@@ -35,8 +35,13 @@ pub struct Track {
     pub enabled: [bool; 3],
 }
 
+struct Command {
+    action: Action,
+    generation: u64,
+}
+
 struct Client {
-    commands: Sender<Action>,
+    commands: Sender<Command>,
     updates: Receiver<Track>,
     current: Track,
 }
@@ -93,21 +98,27 @@ pub fn poll() -> bool {
 pub fn send(action: Action) {
     CLIENT.with(|slot| {
         if let Some(client) = slot.borrow().as_ref() {
-            let _ = client.commands.send(action);
+            let _ = client.commands.send(Command {
+                action,
+                generation: client.current.generation,
+            });
         }
     });
 }
 
-fn worker(commands: Receiver<Action>, updates: Sender<Track>) {
+fn worker(commands: Receiver<Command>, updates: Sender<Track>) {
     if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok() {
         run_session_loop(commands, updates);
         unsafe { RoUninitialize() };
     }
 }
 
-fn run_session_loop(commands: Receiver<Action>, updates: Sender<Track>) {
+fn run_session_loop(commands: Receiver<Command>, updates: Sender<Track>) {
     let mut manager = None;
     let mut previous = Track::default();
+    let mut previous_session = None;
+    let mut generation = 0_u64;
+    let mut artwork_retry = Instant::now();
     loop {
         if manager.is_none() {
             manager = Manager::RequestAsync()
@@ -117,9 +128,13 @@ fn run_session_loop(commands: Receiver<Action>, updates: Sender<Track>) {
         let session = manager
             .as_ref()
             .and_then(|value| value.GetCurrentSession().ok());
+        if session != previous_session {
+            generation = generation.wrapping_add(1);
+            previous_session.clone_from(&session);
+        }
         let track = session
             .as_ref()
-            .map(|session| read_track(session, &previous))
+            .map(|session| read_track(session, generation, &previous, &mut artwork_retry))
             .unwrap_or_default();
         if track != previous {
             if updates.send(track.clone()).is_err() {
@@ -129,9 +144,15 @@ fn run_session_loop(commands: Receiver<Action>, updates: Sender<Track>) {
         }
 
         match commands.recv_timeout(Duration::from_secs(1)) {
-            Ok(action) => {
-                if let Some(session) = session.as_ref() {
-                    let result = match action {
+            Ok(command) => {
+                let current = manager
+                    .as_ref()
+                    .and_then(|value| value.GetCurrentSession().ok());
+                if let Some(session) = current.as_ref()
+                    && command.generation == generation
+                    && current == previous_session
+                {
+                    let result = match command.action {
                         Action::Previous => session.TrySkipPreviousAsync(),
                         Action::Toggle => {
                             let controls =
@@ -140,7 +161,11 @@ fn run_session_loop(commands: Receiver<Action>, updates: Sender<Track>) {
                                 value.IsPlayPauseToggleEnabled().unwrap_or(false)
                             }) {
                                 session.TryTogglePlayPauseAsync()
-                            } else if previous.playing {
+                            } else if session
+                                .GetPlaybackInfo()
+                                .and_then(|info| info.PlaybackStatus())
+                                .is_ok_and(|status| status == Playback::Playing)
+                            {
                                 session.TryPauseAsync()
                             } else {
                                 session.TryPlayAsync()
@@ -157,17 +182,18 @@ fn run_session_loop(commands: Receiver<Action>, updates: Sender<Track>) {
     }
 }
 
-fn read_track(session: &Session, previous: &Track) -> Track {
-    let source = session
-        .SourceAppUserModelId()
-        .map(|value| value.to_string())
-        .unwrap_or_default();
+fn read_track(
+    session: &Session,
+    generation: u64,
+    previous: &Track,
+    artwork_retry: &mut Instant,
+) -> Track {
     let properties = session
         .TryGetMediaPropertiesAsync()
         .and_then(|request| request.join())
         .ok();
     let mut track = Track {
-        source,
+        generation,
         ..Track::default()
     };
     if let Some(properties) = properties {
@@ -179,13 +205,15 @@ fn read_track(session: &Session, previous: &Track) -> Track {
             .Artist()
             .map(|value| value.to_string())
             .unwrap_or_default();
-        track.art = if track.source == previous.source
+        let same_track = generation == previous.generation
             && track.title == previous.title
-            && track.artist == previous.artist
-        {
+            && track.artist == previous.artist;
+        let now = Instant::now();
+        track.art = if same_track && (previous.art.is_some() || now < *artwork_retry) {
             previous.art.clone()
         } else {
-            artwork(&properties).ok()
+            *artwork_retry = now + Duration::from_secs(5);
+            artwork(&properties).ok().flatten()
         };
     }
     if let Ok(info) = session.GetPlaybackInfo() {
@@ -208,14 +236,14 @@ fn read_track(session: &Session, previous: &Track) -> Track {
     track
 }
 
-fn artwork(properties: &Properties) -> windows::core::Result<Vec<u8>> {
+fn artwork(properties: &Properties) -> windows::core::Result<Option<Vec<u8>>> {
     let stream = properties.Thumbnail()?.OpenReadAsync()?.join()?;
     if stream.Size()? > 8 * 1024 * 1024 {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     let decoder = BitmapDecoder::CreateAsync(&stream)?.join()?;
     if u64::from(decoder.PixelWidth()?) * u64::from(decoder.PixelHeight()?) > 16_000_000 {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     let transform = BitmapTransform::new()?;
     transform.SetScaledWidth(ART_SIZE)?;
@@ -230,5 +258,8 @@ fn artwork(properties: &Properties) -> windows::core::Result<Vec<u8>> {
         )?
         .join()?
         .DetachPixelData()?;
-    Ok(bytes.as_slice().to_vec())
+    Ok(
+        (bytes.as_slice().len() == (ART_SIZE * ART_SIZE * 4) as usize)
+            .then(|| bytes.as_slice().to_vec()),
+    )
 }
