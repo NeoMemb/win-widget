@@ -33,7 +33,7 @@ The Tauri manager and local MCP server are planned. See [RESEARCH.md](RESEARCH.m
 
 ## Installer and signed updates
 
-The per-user NSIS installer asks any running DeskTiles host to exit, waits for it to stop, installs into `%LOCALAPPDATA%\Programs\DeskTiles`, and opens the manager. It creates a Start menu shortcut and keeps the existing widget layout and visibility settings. In the manager, **Check for updates** shows the current version and update status. **Install update** downloads and verifies the installer before launch.
+The per-user NSIS installer asks any running DeskTiles host to exit, waits for it to stop, installs into `%LOCALAPPDATA%\Programs\DeskTiles`, and opens the manager. It creates a Start menu shortcut and keeps the existing widget layout and visibility settings. In the manager, **Check for updates** shows the current version and update status. **Install update** downloads and verifies the installer before launch. Newer portable-only releases show **Open release page** so you can download the ZIP from GitHub.
 
 CI checks the Windows executable and installer builds. Signed releases are prepared on a Windows signing machine with the Windows SDK, NSIS, Minisign, and the project’s code-signing certificate. Keep the signing keys outside the checkout.
 

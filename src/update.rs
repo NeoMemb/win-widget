@@ -38,7 +38,12 @@ pub struct Available {
 
 pub enum Event {
     Current,
+    NoReleases,
     Available(Available),
+    Manual {
+        version: Version,
+        reason: &'static str,
+    },
     Status(&'static str),
     Ready(PathBuf),
     Failed(String),
@@ -53,32 +58,52 @@ pub fn check() -> Receiver<Event> {
             .with_config()
             .limit(1024 * 1024)
             .read_json()?;
-        let newest = releases
-            .into_iter()
-            .filter(|release| !release.draft && (!release.prerelease || !current.pre.is_empty()))
-            .filter_map(|release| {
-                let version = Version::parse(release.tag_name.strip_prefix('v')?).ok()?;
-                let has_asset = |name| {
-                    let expected = asset_url(&version, name);
-                    release
-                        .assets
-                        .iter()
-                        .any(|asset| asset.name == name && asset.browser_download_url == expected)
-                };
-                (version > current && has_asset(INSTALLER) && has_asset(SIGNATURE))
-                    .then_some(version)
-            })
-            .max();
-        let event = match newest {
-            Some(version) if public_key().is_some() => Event::Available(Available { version }),
-            Some(version) => Event::Failed(format!(
-                "Version {version} is available. This build has no update verification key."
-            )),
-            None => Event::Current,
-        };
+        let event = select_update(&current, releases, public_key().is_some());
         let _ = events.send(event);
         Ok(())
     })
+}
+
+fn select_update(current: &Version, releases: Vec<Release>, has_key: bool) -> Event {
+    let newest = releases
+        .into_iter()
+        .filter(|release| !release.draft && (!release.prerelease || !current.pre.is_empty()))
+        .filter_map(|release| {
+            let version = Version::parse(release.tag_name.strip_prefix('v')?).ok()?;
+            Some((version, release))
+        })
+        .max_by(|(left, _), (right, _)| left.cmp_precedence(right));
+    let Some((version, release)) = newest else {
+        return Event::NoReleases;
+    };
+    if !version.cmp_precedence(current).is_gt() {
+        return Event::Current;
+    }
+
+    let has_asset = |name| {
+        let expected = asset_url(&version, name);
+        release
+            .assets
+            .iter()
+            .any(|asset| asset.name == name && asset.browser_download_url == expected)
+    };
+    if !has_asset(INSTALLER) || !has_asset(SIGNATURE) {
+        Event::Manual {
+            version,
+            reason: "No signed installer is attached.",
+        }
+    } else if !has_key {
+        Event::Manual {
+            version,
+            reason: "This copy has no update verification key.",
+        }
+    } else {
+        Event::Available(Available { version })
+    }
+}
+
+pub fn release_url(version: &Version) -> String {
+    format!("https://github.com/abuAbdur-rahman/win-widget/releases/tag/v{version}")
 }
 
 impl Available {
@@ -165,4 +190,81 @@ fn start(
         }
     });
     receiver
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release(tag: &str, names: &[&str], draft: bool) -> Release {
+        let version = Version::parse(tag).unwrap();
+        Release {
+            tag_name: format!("v{tag}"),
+            draft,
+            prerelease: !version.pre.is_empty(),
+            assets: names
+                .iter()
+                .map(|name| Asset {
+                    name: (*name).to_owned(),
+                    browser_download_url: asset_url(&version, name),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn reports_latest_portable_release_instead_of_up_to_date() {
+        let current = Version::parse("0.0.1-alpha.3").unwrap();
+        let releases = vec![
+            release("1.0.0-alpha.4", &["DeskTiles-Windows-x64.zip"], false),
+            release("1.0.0-alpha.5", &[INSTALLER, SIGNATURE], true),
+        ];
+        assert!(matches!(
+            select_update(&current, releases, false),
+            Event::Manual { version, .. } if version == Version::parse("1.0.0-alpha.4").unwrap()
+        ));
+    }
+
+    #[test]
+    fn only_offers_install_when_both_assets_and_key_are_present() {
+        let current = Version::parse("1.0.0-alpha.4").unwrap();
+        assert!(matches!(
+            select_update(
+                &current,
+                vec![release("1.0.0-alpha.5", &[INSTALLER, SIGNATURE], false)],
+                true
+            ),
+            Event::Available(_)
+        ));
+        assert!(matches!(
+            select_update(
+                &current,
+                vec![release("1.0.0-alpha.5", &[INSTALLER], false)],
+                true
+            ),
+            Event::Manual { .. }
+        ));
+        assert!(matches!(
+            select_update(
+                &current,
+                vec![release("1.0.0-alpha.5", &[INSTALLER, SIGNATURE], false)],
+                false
+            ),
+            Event::Manual { .. }
+        ));
+    }
+
+    #[test]
+    fn distinguishes_current_from_an_empty_release_channel() {
+        let alpha = Version::parse("1.0.0-alpha.4").unwrap();
+        let stable = Version::parse("1.0.0").unwrap();
+        assert!(matches!(
+            select_update(&alpha, vec![release("1.0.0-alpha.4", &[], false)], false),
+            Event::Current
+        ));
+        assert!(matches!(
+            select_update(&stable, vec![release("1.0.0-alpha.4", &[], false)], false),
+            Event::NoReleases
+        ));
+    }
 }
