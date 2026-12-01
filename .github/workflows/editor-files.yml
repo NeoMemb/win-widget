@@ -1,0 +1,37 @@
+name: Repository policy
+
+on:
+  push:
+    branches: [main, now-playing]
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  editor-files:
+    name: Reject tracked VS Code files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Inspect Git paths without checking out PR code
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          ref=HEAD
+          if [[ -n "$PR_NUMBER" ]]; then
+            git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+            ref=FETCH_HEAD
+          fi
+
+          git ls-tree -r --name-only -z "$ref" > "$RUNNER_TEMP/desktiles-git-paths"
+          while IFS= read -r -d '' path; do
+            if [[ "/${path,,}/" == */.vscode/* ]]; then
+              printf 'Tracked VS Code path is prohibited: %q\n' "$path"
+              exit 1
+            fi
+          done < "$RUNNER_TEMP/desktiles-git-paths"
