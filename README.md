@@ -4,6 +4,12 @@ DeskTiles is a Windows desktop widget project. The native host runs the Lagos cl
 
 In the manager’s **Settings**, select **Light** or **Dark** and choose a widget transparency preset. **Solid** gives maximum contrast, while **Glass** and **More transparent** let progressively more wallpaper show through. The theme and transparency are saved across launches.
 
+## Layout and clock settings
+
+Open **Layout** in the manager to preview visible tiles across your desktop. Unlock the layout, then drag a tile in the preview to move it on your desktop. Lock it again to prevent accidental movement. The two clock buttons on this page let you select a city for each clock. The date widget remains on Lagos time.
+
+For a portable copy, put the executable in a permanent folder before choosing **Settings → Create Start menu shortcut**. Open **DeskTiles (Portable)** from Start to relaunch it. If you move the executable, create the shortcut again from the new location.
+
 ## Now Playing
 
 In **Desktop**, choose **Show Now Playing**, then start music in an app that exposes a Windows media session. DeskTiles uses the current session’s track, artist, artwork, and playback controls. Available actions depend on the player.
@@ -30,7 +36,7 @@ On a Windows 11 24H2 machine with a precision touchpad, launch the clock and cov
 
 Serve this folder from a local static server and open `index.html` for the manager or `desktop.html` for the desktop simulation. The previews share visibility settings, show live clocks and the Lagos date, and simulate media controls and Show Desktop.
 
-The Tauri manager and local MCP server are planned. See [RESEARCH.md](RESEARCH.md) for the architecture and shell research.
+The local MCP server and native background blur remain planned. The current manager uses Win32, and widget transparency uses a tint. See [RESEARCH.md](RESEARCH.md) for the architecture and shell research.
 
 
 ## Installer and signed updates

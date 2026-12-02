@@ -7,15 +7,21 @@ mod clock;
 #[cfg(windows)]
 mod icons;
 #[cfg(windows)]
+mod layout_preview;
+#[cfg(windows)]
 mod manager;
 #[cfg(windows)]
 mod media;
 #[cfg(windows)]
 mod media_tile;
 #[cfg(windows)]
+mod shortcut;
+#[cfg(windows)]
 mod system_tile;
 #[cfg(windows)]
 mod update;
+#[cfg(windows)]
+mod world_clock;
 
 #[cfg(windows)]
 fn main() {

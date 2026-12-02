@@ -1,6 +1,6 @@
 [package]
 name = "desktiles"
-version = "1.0.0-alpha.6"
+version = "1.0.0-beta.1"
 edition = "2024"
 
 [target.'cfg(windows)'.dependencies]
@@ -10,7 +10,7 @@ minisign-verify = "0.2"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 ureq = { version = "3", default-features = false, features = ["json", "native-tls"] }
-windows = { version = "0.62", features = ["Media_Control", "Graphics_Imaging", "Storage_Streams", "Win32_System_WinRT"] }
+windows = { version = "0.62", features = ["Media_Control", "Graphics_Imaging", "Storage_Streams", "Win32_System_WinRT", "Win32_System_Com", "Win32_UI_Shell"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

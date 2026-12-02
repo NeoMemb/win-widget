@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::io;
 
 use chrono::{DateTime, Utc};
-use chrono_tz::{Africa::Lagos, America::Toronto};
+use chrono_tz::Africa::Lagos;
 use std::ptr::{null, null_mut};
 use std::time::SystemTime;
 
@@ -20,7 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
 use crate::appearance::{self, Appearance, OPACITIES};
-use crate::{media, system_tile};
+use crate::{media, system_tile, world_clock};
 
 const EXIT: usize = 10;
 const MANAGE: usize = 11;
@@ -134,6 +134,8 @@ fn run_widgets() -> io::Result<()> {
         VISIBLE.set(load_visibility());
         LAYOUT.set(load_layout());
         load_appearance();
+        world_clock::load();
+        update_clock_names();
         media::set_visible(VISIBLE.get() & (1 << media::INDEX) != 0);
         for (index, window) in windows.into_iter().enumerate() {
             position_widget(window, index);
@@ -167,7 +169,7 @@ pub fn report_error(error: &io::Error) {
     show_error("DeskTiles could not start.", error);
 }
 
-fn show_error(context: &str, error: &io::Error) {
+pub fn show_error(context: &str, error: &io::Error) {
     let message: Vec<u16> = format!("{context}\n{error}")
         .encode_utf16()
         .chain([0])
@@ -199,6 +201,7 @@ unsafe extern "system" fn window_proc(
             let minute = second.div_euclid(60);
             let windows = WINDOWS.get();
             if LAST_MINUTE.replace(minute) != minute {
+                crate::manager::refresh_layout(MANAGER.get());
                 for window in &windows[..media::INDEX] {
                     if unsafe { IsWindowVisible(*window) } != 0 {
                         unsafe { InvalidateRect(*window, null(), 0) };
@@ -414,7 +417,9 @@ fn finish_drag(window: HWND) {
                 x: bounds.left,
                 y: bounds.top,
             });
-            if !save_layout(layout) {
+            if save_layout(layout) {
+                crate::manager::refresh_layout(MANAGER.get());
+            } else {
                 position_widget(window, index);
             }
         }
@@ -567,28 +572,16 @@ fn paint_widget(window: HWND) {
             _ => {}
         }
         let now = DateTime::<Utc>::from(SystemTime::now());
-        let (label, value, size) = match widget_index(window) {
-            Some(1) => {
-                let time = now.with_timezone(&Toronto);
-                (
-                    format!("TORONTO  ·  {}", time.format("%Z")),
-                    time.format("%H:%M").to_string(),
-                    48,
-                )
-            }
-            Some(2) => {
-                let time = now.with_timezone(&Lagos);
-                (
-                    time.format("%A  ·  LAGOS").to_string(),
-                    time.format("%d %b %Y").to_string(),
-                    20,
-                )
-            }
-            _ => (
-                "LAGOS  ·  WAT".into(),
-                now.with_timezone(&Lagos).format("%H:%M").to_string(),
-                48,
-            ),
+        let (label, value, size) = if index == 2 {
+            let time = now.with_timezone(&Lagos);
+            (
+                time.format("%A  ·  LAGOS").to_string(),
+                time.format("%d %b %Y").to_string(),
+                20,
+            )
+        } else {
+            let (label, time) = world_clock::display(index, now);
+            (label, time, 48)
         };
         crate::icons::draw_widget_icon(dc, index, scale(18), scale(18), scale(27), accent);
         let center = rect.right / 2;
@@ -692,14 +685,15 @@ fn show_menu(window: HWND) {
             return;
         }
         let visible = VISIBLE.get();
-        for (index, label) in LABELS.into_iter().enumerate() {
+        for index in 0..WIDGET_COUNT {
+            let label: Vec<u16> = widget_name(index).encode_utf16().chain([0]).collect();
             let bit = 1 << index;
             let flags = if visible & bit != 0 {
                 MF_CHECKED
             } else {
                 MF_UNCHECKED
             };
-            AppendMenuW(menu, MF_STRING | flags, index + 1, label);
+            AppendMenuW(menu, MF_STRING | flags, index + 1, label.as_ptr());
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         let lock_label = if layout_locked() {
@@ -735,6 +729,40 @@ fn show_menu(window: HWND) {
     }
 }
 
+pub fn widget_name(index: usize) -> String {
+    match index {
+        0 | 1 => format!("{} clock", world_clock::city(index)),
+        2 => "Lagos date".into(),
+        3 => "Now Playing".into(),
+        _ => "System".into(),
+    }
+}
+
+pub fn update_clock_names() {
+    for (index, window) in WINDOWS.get().into_iter().take(2).enumerate() {
+        let title: Vec<u16> = widget_name(index).encode_utf16().chain([0]).collect();
+        unsafe { SetWindowTextW(window, title.as_ptr()) };
+    }
+    repaint_widgets();
+}
+
+pub fn widget_bounds(index: usize) -> Option<RECT> {
+    let mut rect = RECT::default();
+    let window = WINDOWS.get()[index];
+    (unsafe { GetWindowRect(window, &mut rect) } != 0).then_some(rect)
+}
+
+pub fn set_widget_position(index: usize, position: POINT) {
+    if layout_locked() {
+        return;
+    }
+    let mut layout = LAYOUT.get();
+    layout.positions[index] = Some(position);
+    if save_layout(layout) {
+        position_widget(WINDOWS.get()[index], index);
+    }
+}
+
 pub fn visibility() -> u8 {
     VISIBLE.get()
 }
@@ -757,7 +785,7 @@ pub fn toggle_widget(index: usize) {
     crate::manager::sync(MANAGER.get());
 }
 
-fn repaint_widgets() {
+pub fn repaint_widgets() {
     for window in WINDOWS.get() {
         unsafe {
             if IsWindowVisible(window) != 0 {
@@ -843,7 +871,7 @@ fn refresh_appearance() {
     }
 }
 
-fn settings_path(name: &str) -> io::Result<std::path::PathBuf> {
+pub fn settings_path(name: &str) -> io::Result<std::path::PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA")
         .filter(|value| !value.is_empty())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is unavailable"))?;
@@ -865,7 +893,7 @@ fn save_visibility(mask: u8) -> io::Result<()> {
     write_setting("visibility", &[mask])
 }
 
-fn write_setting(name: &str, data: &[u8]) -> io::Result<()> {
+pub fn write_setting(name: &str, data: &[u8]) -> io::Result<()> {
     let path = settings_path(name)?;
     let directory = path.parent().expect("settings path has a parent");
     std::fs::create_dir_all(directory)?;

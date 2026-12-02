@@ -20,6 +20,7 @@ use crate::clock::{
 };
 use crate::icons::{app_icon, draw_lock, draw_widget_icon, rounded_surface};
 use crate::update::{self, Available, Event};
+use crate::{layout_preview, world_clock};
 
 const CLASS: windows_sys::core::PCWSTR = w!("DeskTilesManager");
 const SHOW_MANAGER: u32 = WM_APP + 1;
@@ -38,11 +39,15 @@ const GLASS: usize = 14;
 const CLEAR: usize = 15;
 const MUSIC: usize = 16;
 const SYSTEM: usize = 17;
+const LAYOUT: usize = 18;
+const CLOCK_ONE: usize = 19;
+const CLOCK_TWO: usize = 20;
+const SHORTCUT: usize = 21;
 const WIDGETS: [usize; 5] = [1, 2, 3, MUSIC, SYSTEM];
 
 thread_local! {
     static STATUS_FONT: Cell<HFONT> = const { Cell::new(null_mut()) };
-    static SETTINGS_OPEN: Cell<bool> = const { Cell::new(false) };
+    static PAGE: Cell<usize> = const { Cell::new(DESKTOP) };
 }
 
 enum UpdateState {
@@ -97,6 +102,24 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
                 SETTINGS,
                 w!("BUTTON"),
                 w!("Settings"),
+                WS_TABSTOP | BS_OWNERDRAW as u32,
+            ),
+            (
+                LAYOUT,
+                w!("BUTTON"),
+                w!("Layout"),
+                WS_TABSTOP | BS_OWNERDRAW as u32,
+            ),
+            (
+                CLOCK_ONE,
+                w!("BUTTON"),
+                w!("Clock 1"),
+                WS_TABSTOP | BS_OWNERDRAW as u32,
+            ),
+            (
+                CLOCK_TWO,
+                w!("BUTTON"),
+                w!("Clock 2"),
                 WS_TABSTOP | BS_OWNERDRAW as u32,
             ),
             (
@@ -156,6 +179,12 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
                 w!("Check for updates"),
                 WS_TABSTOP | BS_OWNERDRAW as u32,
             ),
+            (
+                SHORTCUT,
+                w!("BUTTON"),
+                w!("Create Start menu shortcut"),
+                WS_TABSTOP | BS_OWNERDRAW as u32,
+            ),
             (UPDATE_STATUS, w!("STATIC"), w!(""), 0),
             (
                 CLOSE,
@@ -203,7 +232,7 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
         layout(window);
         update_font(window);
         sync(window);
-        switch_page(window, false);
+        switch_page(window, DESKTOP);
         status(window, concat!("DeskTiles ", env!("CARGO_PKG_VERSION")));
         Ok(window)
     }
@@ -247,20 +276,24 @@ pub fn sync(window: HWND) {
         );
     }
     let mask = visibility();
-    for (index, name) in ["Lagos clock", "Toronto clock", "Lagos date", "Now Playing"]
-        .into_iter()
-        .enumerate()
-    {
+    for (index, id) in WIDGETS.into_iter().enumerate() {
         let action = if mask & (1 << index) != 0 {
             "Hide"
         } else {
             "Show"
         };
-        let label: Vec<u16> = format!("{action} {name}")
+        let label: Vec<u16> = format!("{action} {}", crate::clock::widget_name(index))
             .encode_utf16()
             .chain([0])
             .collect();
-        unsafe { SetDlgItemTextW(window, WIDGETS[index] as i32, label.as_ptr()) };
+        unsafe { SetDlgItemTextW(window, id as i32, label.as_ptr()) };
+    }
+    for (index, id) in [CLOCK_ONE, CLOCK_TWO].into_iter().enumerate() {
+        let label: Vec<u16> = format!("Clock {}: {}", index + 1, world_clock::city(index))
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        unsafe { SetDlgItemTextW(window, id as i32, label.as_ptr()) };
     }
     let lock = if layout_locked() {
         w!("Unlock layout")
@@ -307,6 +340,15 @@ impl Geometry {
         }
     }
 
+    fn canvas(&self) -> RECT {
+        self.rect(
+            MARGIN,
+            177,
+            self.width - 2 * MARGIN,
+            (self.height - 332).max(1),
+        )
+    }
+
     fn card(&self, index: usize) -> (i32, i32, i32) {
         let (columns, column, top) = if index < 3 {
             (3, index as i32, 180)
@@ -348,7 +390,10 @@ fn layout(window: HWND) {
     let footer = g.height - 63;
     let mid = g.width / 2 + 8;
     let mut controls = vec![
-        (DESKTOP, g.width - 246, 22, 94, 36),
+        (DESKTOP, g.width - 346, 22, 94, 36),
+        (LAYOUT, g.width - 246, 22, 94, 36),
+        (CLOCK_ONE, MARGIN, g.height - 138, 190, 36),
+        (CLOCK_TWO, MARGIN + 202, g.height - 138, 190, 36),
         (SETTINGS, g.width - 144, 22, 108, 36),
         (LOCK, g.width - 194, 103, 158, 38),
         (LIGHT, MARGIN + 20, 235, 90, 36),
@@ -364,6 +409,7 @@ fn layout(window: HWND) {
             (g.width - 2 * MARGIN - 224).max(1),
             48,
         ),
+        (SHORTCUT, g.width - 486, footer, 224, 38),
         (CLOSE, g.width - 252, footer, 94, 38),
         (EXIT, g.width - 148, footer, 112, 38),
     ];
@@ -430,6 +476,14 @@ unsafe extern "system" fn window_proc(
             unsafe { ShowWindow(window, SW_HIDE) };
         }
         WM_PAINT => paint(window),
+        WM_LBUTTONDOWN if PAGE.get() == LAYOUT => {
+            layout_preview::begin(window, Geometry::new(window).canvas())
+        }
+        WM_LBUTTONUP if PAGE.get() == LAYOUT => {
+            layout_preview::finish(window, Geometry::new(window).canvas())
+        }
+        WM_MOUSEMOVE if layout_preview::moving() => layout_preview::refresh(window),
+        WM_CAPTURECHANGED | WM_CANCELMODE => layout_preview::cancel(window),
         WM_ERASEBKGND => return 1,
         WM_SIZE => {
             if wparam as u32 != SIZE_MINIMIZED {
@@ -481,8 +535,23 @@ unsafe extern "system" fn window_proc(
                 unsafe { ShowWindow(window, SW_HIDE) };
             }
             LOCK => toggle_layout_lock(),
-            DESKTOP => switch_page(window, false),
-            SETTINGS => switch_page(window, true),
+            page @ (DESKTOP | SETTINGS | LAYOUT) => switch_page(window, page),
+            id @ (CLOCK_ONE | CLOCK_TWO) => {
+                match world_clock::choose(
+                    window,
+                    unsafe { GetDlgItem(window, id as i32) },
+                    id - CLOCK_ONE,
+                ) {
+                    Ok(true) => {
+                        crate::clock::update_clock_names();
+                        sync(window);
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        crate::clock::show_error("Could not save the clock time zone.", &error)
+                    }
+                }
+            }
             LIGHT | DARK => change_appearance(appearance::Appearance {
                 light: wparam & 0xffff == LIGHT,
                 ..appearance::current()
@@ -492,6 +561,13 @@ unsafe extern "system" fn window_proc(
                 ..appearance::current()
             }),
             UPDATE => update_button(window),
+            SHORTCUT => match crate::shortcut::create() {
+                Ok(()) => status(
+                    window,
+                    "Start menu shortcut created. Keep this EXE in its current folder.",
+                ),
+                Err(error) => status(window, &format!("Could not create shortcut: {error}")),
+            },
             EXIT => unsafe { PostQuitMessage(0) },
             _ => {}
         },
@@ -506,20 +582,40 @@ fn repaint(window: HWND) {
     }
 }
 
-fn switch_page(window: HWND, settings: bool) {
-    SETTINGS_OPEN.set(settings);
+pub fn refresh_layout(window: HWND) {
+    if !window.is_null() && PAGE.get() == LAYOUT {
+        layout_preview::refresh(window);
+    }
+}
+
+fn switch_page(window: HWND, page: usize) {
+    layout_preview::cancel(window);
+    PAGE.set(page);
     unsafe {
-        for id in WIDGETS.into_iter().chain([LOCK]) {
-            ShowWindow(
-                GetDlgItem(window, id as i32),
-                if settings { SW_HIDE } else { SW_SHOW },
-            );
-        }
-        for id in [LIGHT, DARK, OPAQUE, GLASS, CLEAR, UPDATE, UPDATE_STATUS] {
-            ShowWindow(
-                GetDlgItem(window, id as i32),
-                if settings { SW_SHOW } else { SW_HIDE },
-            );
+        for (ids, show) in [
+            (&WIDGETS[..], page == DESKTOP),
+            (&[LOCK][..], page != SETTINGS),
+            (
+                &[
+                    LIGHT,
+                    DARK,
+                    OPAQUE,
+                    GLASS,
+                    CLEAR,
+                    UPDATE,
+                    UPDATE_STATUS,
+                    SHORTCUT,
+                ][..],
+                page == SETTINGS,
+            ),
+            (&[CLOCK_ONE, CLOCK_TWO][..], page == LAYOUT),
+        ] {
+            for &id in ids {
+                ShowWindow(
+                    GetDlgItem(window, id as i32),
+                    if show { SW_SHOW } else { SW_HIDE },
+                );
+            }
         }
     }
     repaint(window);
@@ -537,8 +633,7 @@ fn draw_button(window: HWND, item: &DRAWITEMSTRUCT) {
     let palette = current.palette();
     let id = item.CtlID as usize;
     let selected = match id {
-        DESKTOP => !SETTINGS_OPEN.get(),
-        SETTINGS => SETTINGS_OPEN.get(),
+        DESKTOP | SETTINGS | LAYOUT => PAGE.get() == id,
         LIGHT => current.light,
         DARK => !current.light,
         id @ OPAQUE..=CLEAR => current.opacity == OPACITIES[id - OPAQUE],
@@ -675,7 +770,7 @@ fn paint(window: HWND) {
             concat!("Version ", env!("CARGO_PKG_VERSION")),
         );
 
-        if SETTINGS_OPEN.get() {
+        if PAGE.get() == SETTINGS {
             let mid = g.width / 2 + 8;
             let half = g.width / 2 - MARGIN - 8;
             heading(MARGIN, 99, 35, "Settings");
@@ -692,6 +787,19 @@ fn paint(window: HWND) {
                 14,
                 "Check for a newer version of DeskTiles.",
             );
+        } else if PAGE.get() == LAYOUT {
+            heading(MARGIN, 99, 35, "Layout");
+            text(
+                MARGIN,
+                147,
+                15,
+                if layout_locked() {
+                    "Unlock the layout to move widgets in this preview."
+                } else {
+                    "Drag a widget to move it on your desktop."
+                },
+            );
+            layout_preview::paint(window, dc, g.canvas(), &palette);
         } else {
             let mask = visibility();
             heading(MARGIN, 99, 35, "Desktop");
@@ -705,12 +813,12 @@ fn paint(window: HWND) {
                     "Drag your widgets into position, then lock the layout."
                 },
             );
-            for (index, (name, caption)) in [
-                ("Lagos clock", "West Africa Time"),
-                ("Toronto clock", "Eastern Time"),
-                ("Lagos date", "Calendar date in Lagos"),
-                ("Now Playing", "Music and playback"),
-                ("System", "CPU, memory, and system drive"),
+            for (index, caption) in [
+                "Clock 1",
+                "Clock 2",
+                "Calendar date in Lagos",
+                "Music and playback",
+                "CPU, memory, and system drive",
             ]
             .into_iter()
             .enumerate()
@@ -734,7 +842,7 @@ fn paint(window: HWND) {
                     13,
                     if visible { "On desktop" } else { "Hidden" },
                 );
-                heading(x + 72, top + 21, 20, name);
+                heading(x + 72, top + 21, 20, &crate::clock::widget_name(index));
                 text(x + 18, top + 65, 13, caption);
             }
         }
