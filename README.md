@@ -14,6 +14,8 @@ The System card shows CPU utilization, physical memory usage, and occupied space
 
 ## Download and build
 
+The Windows x64 release ZIP contains a portable executable. Keep it in a permanent folder and create a shortcut there if you want to launch it again easily. A signed setup package installs DeskTiles per user and adds it to the Windows Start menu when available.
+
 1. Open [GitHub Releases](https://github.com/abuAbdur-rahman/win-widget/releases) and download **DeskTiles-Windows-x64.zip** from the desired prerelease.
 2. If an older copy is running, right-click a widget and choose **Exit DeskTiles**.
 3. Extract the ZIP and run its `desktiles.exe` on x64 Windows. The manager opens on launch.

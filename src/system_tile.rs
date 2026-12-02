@@ -3,7 +3,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::ptr::null_mut;
 
 use windows_sys::Win32::Foundation::{FILETIME, RECT};
-use windows_sys::Win32::Graphics::Gdi::HDC;
+use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::GetSystemTimes;
@@ -124,41 +124,59 @@ pub fn paint(dc: HDC, palette: &Palette, dpi: i32) {
     .into_iter()
     .enumerate()
     {
-        let x = 18 + index as i32 * 112;
-        rounded_surface(
+        let center = scale(70 + index as i32 * 112);
+        draw_ring(
             dc,
-            rect(x, 70, 100, 88),
-            scale(15),
-            palette.sidebar,
+            (center, scale(98)),
+            scale(31),
+            scale(5),
             palette.edge,
+            color,
+            value,
         );
         let value_text = value.map_or_else(|| "—".into(), |value| format!("{value}%"));
-        draw_text(
-            dc,
-            scale(x + 11),
-            scale(80),
-            scale(12),
-            palette.muted,
-            label,
-        );
-        draw_display(
-            dc,
-            scale(x + 10),
-            scale(99),
-            scale(27),
-            palette.text,
-            &value_text,
-        );
-        rounded_surface(
-            dc,
-            rect(x + 11, 139, 78, 6),
-            scale(6),
-            palette.edge,
-            palette.edge,
-        );
-        if let Some(value) = value.filter(|&value| value > 0) {
-            let width = (78 * value as i32 / 100).max(2);
-            rounded_surface(dc, rect(x + 11, 139, width, 6), scale(6), color, color);
+        unsafe {
+            let previous = SetTextAlign(dc, TA_CENTER);
+            draw_display(dc, center, scale(86), scale(19), palette.text, &value_text);
+            draw_text(dc, center, scale(139), scale(12), palette.muted, label);
+            SetTextAlign(dc, previous);
         }
+    }
+}
+
+fn draw_ring(
+    dc: HDC,
+    (x, y): (i32, i32),
+    radius: i32,
+    stroke: i32,
+    track: u32,
+    progress: u32,
+    value: Option<u32>,
+) {
+    unsafe {
+        let outline = CreatePen(PS_SOLID, stroke, track);
+        if outline.is_null() {
+            return;
+        }
+        let previous_pen = SelectObject(dc, outline);
+        let previous_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        Ellipse(dc, x - radius, y - radius, x + radius + 1, y + radius + 1);
+        if let Some(value) = value.filter(|&value| value > 0) {
+            let pen = CreatePen(PS_SOLID, stroke, progress);
+            if !pen.is_null() {
+                SelectObject(dc, pen);
+                if value >= 100 {
+                    Ellipse(dc, x - radius, y - radius, x + radius + 1, y + radius + 1);
+                } else {
+                    MoveToEx(dc, x, y - radius, null_mut());
+                    AngleArc(dc, x, y, radius as u32, 90.0, -3.6 * value as f32);
+                }
+                SelectObject(dc, outline);
+                DeleteObject(pen);
+            }
+        }
+        SelectObject(dc, previous_brush);
+        SelectObject(dc, previous_pen);
+        DeleteObject(outline);
     }
 }

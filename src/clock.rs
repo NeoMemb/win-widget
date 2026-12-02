@@ -57,6 +57,7 @@ pub const LABELS: [windows_sys::core::PCWSTR; WIDGET_COUNT] = [
 thread_local! {
     static WINDOWS: Cell<[HWND; WIDGET_COUNT]> = const { Cell::new([null_mut(); WIDGET_COUNT]) };
     static HOVERED: Cell<HWND> = const { Cell::new(null_mut()) };
+    static LAST_MINUTE: Cell<i64> = const { Cell::new(i64::MIN) };
     static LAST_SECOND: Cell<i64> = const { Cell::new(i64::MIN) };
     static MANAGER: Cell<HWND> = const { Cell::new(null_mut()) };
     static LAYOUT: Cell<Layout> = const { Cell::new(DEFAULT_LAYOUT) };
@@ -195,11 +196,20 @@ unsafe extern "system" fn window_proc(
                 unsafe { InvalidateRect(WINDOWS.get()[media::INDEX], null(), 0) };
             }
             let second = DateTime::<Utc>::from(SystemTime::now()).timestamp();
-            if LAST_SECOND.replace(second) != second {
-                if visibility() & (1 << system_tile::INDEX) != 0 {
-                    system_tile::sample();
+            let minute = second.div_euclid(60);
+            let windows = WINDOWS.get();
+            if LAST_MINUTE.replace(minute) != minute {
+                for window in &windows[..media::INDEX] {
+                    if unsafe { IsWindowVisible(*window) } != 0 {
+                        unsafe { InvalidateRect(*window, null(), 0) };
+                    }
                 }
-                repaint_widgets();
+            }
+            if LAST_SECOND.replace(second) != second
+                && visibility() & (1 << system_tile::INDEX) != 0
+            {
+                system_tile::sample();
+                unsafe { InvalidateRect(windows[system_tile::INDEX], null(), 0) };
             }
         }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
@@ -562,8 +572,8 @@ fn paint_widget(window: HWND) {
                 let time = now.with_timezone(&Toronto);
                 (
                     format!("TORONTO  ·  {}", time.format("%Z")),
-                    time.format("%H:%M:%S").to_string(),
-                    31,
+                    time.format("%H:%M").to_string(),
+                    48,
                 )
             }
             Some(2) => {
@@ -576,13 +586,24 @@ fn paint_widget(window: HWND) {
             }
             _ => (
                 "LAGOS  ·  WAT".into(),
-                now.with_timezone(&Lagos).format("%H:%M:%S").to_string(),
-                31,
+                now.with_timezone(&Lagos).format("%H:%M").to_string(),
+                48,
             ),
         };
         crate::icons::draw_widget_icon(dc, index, scale(18), scale(18), scale(27), accent);
-        draw_text(dc, scale(18), scale(58), scale(14), palette.muted, &label);
-        draw_display(dc, scale(18), scale(87), scale(size), palette.text, &value);
+        let center = rect.right / 2;
+        let alignment = SetTextAlign(dc, TA_CENTER);
+        draw_text(dc, center, scale(60), scale(13), palette.muted, &label);
+        let value_top = if index == 2 { 88 } else { 77 };
+        draw_display(
+            dc,
+            center,
+            scale(value_top),
+            scale(size),
+            palette.text,
+            &value,
+        );
+        SetTextAlign(dc, alignment);
     });
 }
 
