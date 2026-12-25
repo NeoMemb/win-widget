@@ -43,7 +43,8 @@ const LAYOUT: usize = 18;
 const CLOCK_ONE: usize = 19;
 const CLOCK_TWO: usize = 20;
 const SHORTCUT: usize = 21;
-const WIDGETS: [usize; 5] = [1, 2, 3, MUSIC, SYSTEM];
+const SPEED: usize = 22;
+const WIDGETS: [usize; 6] = [1, 2, 3, MUSIC, SYSTEM, SPEED];
 
 thread_local! {
     static STATUS_FONT: Cell<HFONT> = const { Cell::new(null_mut()) };
@@ -165,6 +166,12 @@ pub fn create(instance: HINSTANCE) -> io::Result<HWND> {
                 SYSTEM,
                 w!("BUTTON"),
                 LABELS[4],
+                WS_TABSTOP | BS_OWNERDRAW as u32,
+            ),
+            (
+                SPEED,
+                w!("BUTTON"),
+                LABELS[5],
                 WS_TABSTOP | BS_OWNERDRAW as u32,
             ),
             (
@@ -353,7 +360,7 @@ impl Geometry {
         let (columns, column, top) = if index < 3 {
             (3, index as i32, 180)
         } else {
-            (2, index as i32 - 3, 331)
+            (3, index as i32 - 3, 331)
         };
         let width = (self.width - 2 * MARGIN - (columns - 1) * GAP) / columns;
         (MARGIN + column * (width + GAP), top, width)
@@ -526,7 +533,7 @@ unsafe extern "system" fn window_proc(
             update_font(window);
         },
         WM_COMMAND => match wparam & 0xffff {
-            id @ (1..=3 | MUSIC | SYSTEM) => {
+            id @ (1..=3 | MUSIC | SYSTEM | SPEED) => {
                 if let Some(index) = WIDGETS.iter().position(|&widget| widget == id) {
                     toggle_widget(index);
                 }
@@ -639,7 +646,10 @@ fn draw_button(window: HWND, item: &DRAWITEMSTRUCT) {
         id @ OPAQUE..=CLEAR => current.opacity == OPACITIES[id - OPAQUE],
         _ => false,
     };
-    let is_in_panel = matches!(id, 1..=3 | MUSIC | SYSTEM | LIGHT | DARK | OPAQUE..=CLEAR | UPDATE);
+    let is_in_panel = matches!(
+        id,
+        1..=3 | MUSIC | SYSTEM | SPEED | LIGHT | DARK | OPAQUE..=CLEAR | UPDATE
+    );
     let dc = item.hDC;
     let g = Geometry::new(window);
     let accent = if current.light {
@@ -819,6 +829,7 @@ fn paint(window: HWND) {
                 "Calendar date in Lagos",
                 "Music and playback",
                 "CPU, memory, and system drive",
+                "Internet speed test",
             ]
             .into_iter()
             .enumerate()

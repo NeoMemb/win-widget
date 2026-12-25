@@ -17,6 +17,8 @@ mod media_tile;
 #[cfg(windows)]
 mod shortcut;
 #[cfg(windows)]
+mod speed_tile;
+#[cfg(windows)]
 mod system_tile;
 #[cfg(windows)]
 mod update;

@@ -3,3 +3,5 @@
 /installer/DeskTiles-Windows-x64-Setup.exe.minisig
 
 .vscode/
+/scripts/Test-Local.ps1
+/todo-list.md

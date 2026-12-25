@@ -82,6 +82,13 @@ pub fn draw_widget_icon(dc: HDC, index: usize, x: i32, y: i32, size: i32, color:
                 line(&[(11, 18), (11, 6), (21, 3)]);
                 line(&[(21, 3), (21, 15)]);
             }
+            5 => {
+                Ellipse(dc, start.x, start.y, end.x, end.y);
+                line(&[(12, 15), (17, 8)]);
+                line(&[(7, 15), (9, 15)]);
+                line(&[(12, 6), (12, 8)]);
+                line(&[(17, 13), (18, 15)]);
+            }
             _ => {
                 let top = point(3, 5);
                 RoundRect(

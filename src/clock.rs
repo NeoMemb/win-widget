@@ -20,14 +20,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
 use crate::appearance::{self, Appearance, OPACITIES};
-use crate::{media, system_tile, world_clock};
+use crate::{media, speed_tile, system_tile, world_clock};
 
 const EXIT: usize = 10;
 const MANAGE: usize = 11;
 const TIMER: usize = 1;
 const TOGGLE_LOCK: usize = 12;
 const TILE_SIZE: i32 = 176;
-pub const WIDGET_COUNT: usize = 5;
+pub const WIDGET_COUNT: usize = 6;
 
 #[derive(Clone, Copy)]
 struct Layout {
@@ -52,6 +52,7 @@ pub const LABELS: [windows_sys::core::PCWSTR; WIDGET_COUNT] = [
     w!("Lagos date"),
     w!("Now playing"),
     w!("System"),
+    w!("Speed test"),
 ];
 
 thread_local! {
@@ -137,6 +138,7 @@ fn run_widgets() -> io::Result<()> {
         world_clock::load();
         update_clock_names();
         media::set_visible(VISIBLE.get() & (1 << media::INDEX) != 0);
+        speed_tile::set_visible(VISIBLE.get() & (1 << speed_tile::INDEX) != 0);
         for (index, window) in windows.into_iter().enumerate() {
             position_widget(window, index);
         }
@@ -197,6 +199,10 @@ unsafe extern "system" fn window_proc(
             if media::poll() {
                 unsafe { InvalidateRect(WINDOWS.get()[media::INDEX], null(), 0) };
             }
+            if speed_tile::poll() && unsafe { IsWindowVisible(WINDOWS.get()[speed_tile::INDEX]) } != 0
+            {
+                unsafe { InvalidateRect(WINDOWS.get()[speed_tile::INDEX], null(), 0) };
+            }
             let second = DateTime::<Utc>::from(SystemTime::now()).timestamp();
             let minute = second.div_euclid(60);
             let windows = WINDOWS.get();
@@ -235,8 +241,16 @@ unsafe extern "system" fn window_proc(
                 place_widget(window, point, work_area(center), size);
             }
         },
-        WM_SETCURSOR if over_lock(window) || media_action(window).is_some() || !layout_locked() => {
-            let cursor = if over_lock(window) || media_action(window).is_some() {
+        WM_SETCURSOR
+            if over_lock(window)
+                || media_action(window).is_some()
+                || speed_action(window).is_some()
+                || !layout_locked() =>
+        {
+            let cursor = if over_lock(window)
+                || media_action(window).is_some()
+                || speed_action(window).is_some()
+            {
                 IDC_HAND
             } else {
                 IDC_SIZEALL
@@ -248,6 +262,8 @@ unsafe extern "system" fn window_proc(
         WM_LBUTTONDOWN => {
             if let Some(action) = media_action(window) {
                 media::send(action);
+            } else if let Some(action) = speed_action(window) {
+                speed_tile::send(action);
             } else if !layout_locked() {
                 start_drag(window);
             }
@@ -569,6 +585,10 @@ fn paint_widget(window: HWND) {
                 system_tile::paint(dc, &palette, dpi);
                 return;
             }
+            speed_tile::INDEX => {
+                speed_tile::paint(dc, &palette);
+                return;
+            }
             _ => {}
         }
         let now = DateTime::<Utc>::from(SystemTime::now());
@@ -734,7 +754,8 @@ pub fn widget_name(index: usize) -> String {
         0 | 1 => format!("{} clock", world_clock::city(index)),
         2 => "Lagos date".into(),
         3 => "Now Playing".into(),
-        _ => "System".into(),
+        4 => "System".into(),
+        _ => "Speed test".into(),
     }
 }
 
@@ -777,6 +798,9 @@ pub fn toggle_widget(index: usize) {
             }
             if index == system_tile::INDEX {
                 system_tile::reset_cpu();
+            }
+            if index == speed_tile::INDEX {
+                speed_tile::set_visible(next & (1 << index) != 0);
             }
             update_desktop();
         }
@@ -823,6 +847,13 @@ fn media_action(window: HWND) -> Option<media::Action> {
         return None;
     }
     crate::media_tile::action_at_cursor(window)
+}
+
+fn speed_action(window: HWND) -> Option<speed_tile::Action> {
+    if widget_index(window) != Some(speed_tile::INDEX) || DRAG.get().is_some() {
+        return None;
+    }
+    crate::speed_tile::action_at_cursor(window)
 }
 
 fn over_lock(window: HWND) -> bool {
@@ -883,7 +914,7 @@ fn load_visibility() -> u8 {
         .and_then(std::fs::read)
         .ok()
         .and_then(|bytes| match bytes.as_slice() {
-            [mask @ 0..=31] => Some(*mask),
+            [mask @ 0..=63] => Some(*mask),
             _ => None,
         })
         .unwrap_or(0b1_0111)
