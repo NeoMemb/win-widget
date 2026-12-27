@@ -2,6 +2,8 @@
 name = "desktiles"
 version = "1.0.0-beta.1"
 edition = "2024"
+repository = "https://github.com/abuAbdur-rahman/win-widget"
+homepage = "https://github.com/neomemb/win-widget/releases"
 
 [target.'cfg(windows)'.dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }

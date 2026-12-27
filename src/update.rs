@@ -8,7 +8,7 @@ use semver::Version;
 use serde::Deserialize;
 
 const CHANNEL: &str =
-    "https://api.github.com/repos/abuAbdur-rahman/win-widget/releases?per_page=30";
+    "https://api.github.com/repos/neomemb/win-widget/releases?per_page=30";
 const INSTALLER: &str = "DeskTiles-Windows-x64-Setup.exe";
 const SIGNATURE: &str = "DeskTiles-Windows-x64-Setup.exe.minisig";
 const PUBLIC_KEY: Option<&str> = option_env!("DESKTILES_UPDATE_PUBLIC_KEY");
@@ -103,7 +103,7 @@ fn select_update(current: &Version, releases: Vec<Release>, has_key: bool) -> Ev
 }
 
 pub fn release_url(version: &Version) -> String {
-    format!("https://github.com/abuAbdur-rahman/win-widget/releases/tag/v{version}")
+    format!("https://github.com/neomemb/win-widget/releases/tag/v{version}")
 }
 
 impl Available {
@@ -164,7 +164,7 @@ fn get_bytes(
 }
 
 fn asset_url(version: &Version, file: &str) -> String {
-    format!("https://github.com/abuAbdur-rahman/win-widget/releases/download/v{version}/{file}")
+    format!("https://github.com/neomemb/win-widget/releases/download/v{version}/{file}")
 }
 
 fn start(
@@ -252,6 +252,20 @@ mod tests {
             ),
             Event::Manual { .. }
         ));
+    }
+
+    #[test]
+    fn points_downloads_at_project_release_channel() {
+        let version = Version::parse("1.0.0").unwrap();
+        assert_eq!(
+            release_url(&version),
+            "https://github.com/neomemb/win-widget/releases/tag/v1.0.0"
+        );
+        assert_eq!(
+            asset_url(&version, INSTALLER),
+            "https://github.com/neomemb/win-widget/releases/download/v1.0.0/DeskTiles-Windows-x64-Setup.exe"
+        );
+        assert!(CHANNEL.contains("neomemb/win-widget"));
     }
 
     #[test]
