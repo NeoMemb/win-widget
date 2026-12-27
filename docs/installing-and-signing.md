@@ -2,7 +2,7 @@
 
 ## Portable release
 
-GitHub currently publishes an unsigned Windows x64 portable ZIP containing `desktiles.exe`. Extract it to a permanent folder and launch it there. To add a Start menu entry for that copy, use **Settings → Create Start menu shortcut**. To undo that shortcut, remove **DeskTiles (Portable)** from your Start menu Programs folder.
+DeskTiles was created by the original author at <https://github.com/abuAbdur-rahman/win-widget/>. Published builds are distributed through the [neomemb/win-widget Releases page](https://github.com/neomemb/win-widget/releases). The public beta is an unsigned Windows x64 portable ZIP containing `desktiles.exe`; extract it to a permanent folder and launch it there. To add a Start menu entry for that copy, use **Settings → Create Start menu shortcut**. To undo that shortcut, remove **DeskTiles (Portable)** from your Start menu Programs folder.
 
 To compare an EXE with its release build, calculate its hash and compare it with the **DeskTiles SHA256** value in the matching GitHub Actions release build log:
 
@@ -10,7 +10,7 @@ To compare an EXE with its release build, calculate its hash and compare it with
 Get-FileHash .\desktiles.exe -Algorithm SHA256
 ```
 
-For [Beta 1](https://github.com/abuAbdur-rahman/win-widget/releases/tag/v1.0.0-beta.1), the verified EXE hash is `BDBD3A2578B7DC072759EFDCD35CB0068507BA3FA764508C2415430CAAD86002`. This checks that your file matches the published build.
+For Beta 1 (`v1.0.0-beta.1`), available from the [neomemb/win-widget Releases page](https://github.com/neomemb/win-widget/releases), the verified EXE hash is `BDBD3A2578B7DC072759EFDCD35CB0068507BA3FA764508C2415430CAAD86002`. This checks that your file matches the published build.
 
 ## Build a test installer on Windows
 
