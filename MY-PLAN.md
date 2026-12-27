@@ -53,6 +53,13 @@
    - Toggling the widget off and back on does not automatically start another test; the user can press Start.
    - If hidden during a running test, let the test finish and save the result.
 
+## Implementation Notes
+
+- Each stream requests 5 MB at a time. Cloudflare publishes no limits for these endpoints and has been reported to refuse larger requests from non-browser apps with HTTP 403 or 429.
+- The app identifies itself as `DeskTiles/<version>` and does not send a browser `Referer`.
+- An HTTP error ends the test at once. A dropped connection is retried once within the stream. Five seconds with no data is a timeout.
+- The Speed test tile stays hidden by default; auto-start happens when it is first shown.
+
 ## Derived Behavior
 
 - Failed tests do not retry automatically; the user must press Retry.

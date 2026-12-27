@@ -25,6 +25,7 @@ The beta is an unsigned portable build. Windows may index the EXE as an app, but
 | Lagos date | Local date and weekday for Lagos. |
 | Now Playing | Artwork, track details, and supported playback controls from the current Windows media session. Enable it in **Desktop**. |
 | System | Circular gauges for CPU, physical memory, and system disk usage. |
+| Speed test | Download, upload, latency, and jitter against Cloudflare, with Start, Stop, and Retry. Hidden until you enable it in **Desktop**. It tests once per app session when first shown, and keeps the last successful result. A run can use a lot of data: about 125 MB in each direction at 100 Mbps. |
 | Layout | Preview visible widgets, unlock the layout, and drag them into place. Visibility, positions, and clock cities are saved. |
 | Appearance | Light and dark themes with three widget transparency presets. |
 | Updates | Discover newer releases and open the release page for portable builds. In-app installation requires signed update assets and a build that includes the verification key. |

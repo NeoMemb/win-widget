@@ -199,7 +199,8 @@ unsafe extern "system" fn window_proc(
             if media::poll() {
                 unsafe { InvalidateRect(WINDOWS.get()[media::INDEX], null(), 0) };
             }
-            if speed_tile::poll() && unsafe { IsWindowVisible(WINDOWS.get()[speed_tile::INDEX]) } != 0
+            if speed_tile::poll()
+                && unsafe { IsWindowVisible(WINDOWS.get()[speed_tile::INDEX]) } != 0
             {
                 unsafe { InvalidateRect(WINDOWS.get()[speed_tile::INDEX], null(), 0) };
             }
@@ -586,7 +587,7 @@ fn paint_widget(window: HWND) {
                 return;
             }
             speed_tile::INDEX => {
-                speed_tile::paint(dc, &palette);
+                speed_tile::paint(dc, &palette, dpi);
                 return;
             }
             _ => {}
@@ -765,6 +766,11 @@ pub fn update_clock_names() {
         unsafe { SetWindowTextW(window, title.as_ptr()) };
     }
     repaint_widgets();
+}
+
+pub fn widget_window(index: usize) -> Option<HWND> {
+    let window = WINDOWS.get()[index];
+    (!window.is_null()).then_some(window)
 }
 
 pub fn widget_bounds(index: usize) -> Option<RECT> {
