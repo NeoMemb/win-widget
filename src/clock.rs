@@ -20,7 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
 use crate::appearance::{self, Appearance, OPACITIES};
-use crate::{media, speed_tile, system_tile, world_clock};
+use crate::{backdrop, media, speed_tile, system_tile, world_clock};
 
 const EXIT: usize = 10;
 const MANAGE: usize = 11;
@@ -142,6 +142,7 @@ fn run_widgets() -> io::Result<()> {
         for (index, window) in windows.into_iter().enumerate() {
             position_widget(window, index);
         }
+        backdrop::start();
         refresh_appearance();
         update_desktop();
         if SetTimer(windows[0], TIMER, 250, None) == 0 {
@@ -196,6 +197,9 @@ unsafe extern "system" fn window_proc(
             }
             update_desktop();
             refresh_hover();
+            if backdrop::poll() {
+                refresh_appearance();
+            }
             if media::poll() {
                 unsafe { InvalidateRect(WINDOWS.get()[media::INDEX], null(), 0) };
             }
@@ -282,6 +286,9 @@ unsafe extern "system" fn window_proc(
                 }
             }
         }
+        WM_MOVE => unsafe {
+            InvalidateRect(window, null(), 0);
+        },
         WM_ERASEBKGND => return 1,
         WM_PAINT => paint_widget(window),
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT,
@@ -425,6 +432,7 @@ fn finish_drag(window: HWND) {
     }
     move_drag(window);
     DRAG.set(None);
+    unsafe { InvalidateRect(window, null(), 0) };
     unsafe { ReleaseCapture() };
     if let Some(index) = widget_index(window) {
         let mut bounds = RECT::default();
@@ -538,7 +546,10 @@ pub fn buffered_paint(window: HWND, draw: impl FnOnce(HDC, RECT)) {
 fn paint_widget(window: HWND) {
     buffered_paint(window, |dc, rect| unsafe {
         let palette = appearance::current().palette();
-        paint_glass(dc, rect, palette.edge, palette.surface);
+        let dragging = DRAG.get().is_some_and(|drag| drag.window == window);
+        if !(liquid_glass() && backdrop::paint(window, dc, rect, dragging)) {
+            paint_glass(dc, rect, palette.edge, palette.surface);
+        }
         SetBkMode(dc, TRANSPARENT as i32);
 
         let dpi = GetDpiForWindow(window).max(96) as i32;
@@ -899,10 +910,21 @@ pub fn change_appearance(value: Appearance) {
     crate::manager::sync(MANAGER.get());
 }
 
+/// The "Glass" appearance setting selects the liquid glass style.
+fn liquid_glass() -> bool {
+    appearance::current().opacity == OPACITIES[1]
+}
+
 fn refresh_appearance() {
     for window in WINDOWS.get() {
         unsafe {
-            SetLayeredWindowAttributes(window, 0, appearance::current().opacity, LWA_ALPHA);
+            // Liquid glass draws its own backdrop, so the window itself must be opaque.
+            let alpha = if liquid_glass() && backdrop::ready() {
+                255
+            } else {
+                appearance::current().opacity
+            };
+            SetLayeredWindowAttributes(window, 0, alpha, LWA_ALPHA);
             InvalidateRect(window, null(), 0);
         }
     }

@@ -3,7 +3,11 @@
 #[cfg(windows)]
 mod appearance;
 #[cfg(windows)]
+mod backdrop;
+#[cfg(windows)]
 mod clock;
+#[cfg(windows)]
+mod glass;
 #[cfg(windows)]
 mod icons;
 #[cfg(windows)]
