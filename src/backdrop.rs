@@ -255,7 +255,7 @@ fn crop(bounds: &RECT, w: usize, h: usize, pad: usize) -> Option<Vec<u32>> {
 fn render(bounds: &RECT, w: usize, h: usize, dpi: u32) -> Option<Vec<u32>> {
     let look = appearance::current();
     let scale = dpi as f32 / 96.0;
-    let pad = (40.0 * scale).round() as usize;
+    let pad = (96.0 * scale).round() as usize;
     let background = crop(bounds, w, h, pad)?;
     let base = glass::Glass::default();
     let mut pixels = glass::render(

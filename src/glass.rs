@@ -21,8 +21,8 @@ impl Default for Glass {
         Self {
             radius: 40.0,
             z_radius: 40.0,
-            refraction: 0.69,
-            chroma: 0.05,
+            refraction: 1.8,
+            chroma: 0.35,
             edge_highlight: 0.05,
             specular: 0.0,
             fresnel: 1.0,
@@ -63,12 +63,21 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// Nearest-pixel sample, clamped to the image. Returns RGB in 0..1.
+/// Bilinear sample, clamped to the image. Returns RGB in 0..1.
 fn sample(img: &[u32], w: usize, h: usize, x: f32, y: f32) -> [f32; 3] {
-    let x = (x.round().max(0.0) as usize).min(w - 1);
-    let y = (y.round().max(0.0) as usize).min(h - 1);
-    let p = img[y * w + x];
-    [16, 8, 0].map(|s| ((p >> s) & 0xff) as f32 / 255.0)
+    let x = x.clamp(0.0, (w - 1) as f32);
+    let y = y.clamp(0.0, (h - 1) as f32);
+    let (x0, y0) = (x as usize, y as usize);
+    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let (a, b) = (img[y0 * w + x0], img[y0 * w + x1]);
+    let (c, d) = (img[y1 * w + x0], img[y1 * w + x1]);
+    [16, 8, 0].map(|s| {
+        let v = |p: u32| ((p >> s) & 0xff) as f32;
+        let top = v(a) + (v(b) - v(a)) * fx;
+        let bottom = v(c) + (v(d) - v(c)) * fx;
+        (top + (bottom - top) * fy) / 255.0
+    })
 }
 
 fn pack(c: [f32; 3]) -> u32 {
