@@ -187,6 +187,9 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
+        WM_TIMER if wparam == backdrop::LIVE_TIMER => unsafe {
+            InvalidateRect(window, null(), 0);
+        },
         WM_TIMER if wparam == TIMER => {
             if let Some(drag) = DRAG.get() {
                 if unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } < 0 {
@@ -195,7 +198,10 @@ unsafe extern "system" fn window_proc(
                     finish_drag(drag.window);
                 }
             }
-            update_desktop();
+            // Restacking now would pull a live-dragged tile back under apps.
+            if DRAG.get().is_none() {
+                update_desktop();
+            }
             refresh_hover();
             if backdrop::poll() {
                 refresh_appearance();
@@ -281,6 +287,7 @@ unsafe extern "system" fn window_proc(
         WM_CAPTURECHANGED => {
             if DRAG.get().is_some_and(|drag| drag.window == window) {
                 DRAG.set(None);
+                backdrop::end_live(window);
                 if let Some(index) = widget_index(window) {
                     position_widget(window, index);
                 }
@@ -412,6 +419,9 @@ fn start_drag(window: HWND) {
                         y: bounds.top,
                     },
                 }));
+                if liquid_glass() && backdrop::ready() {
+                    backdrop::start_live(window);
+                }
             }
         }
     }
@@ -439,6 +449,8 @@ fn finish_drag(window: HWND) {
     }
     move_drag(window);
     DRAG.set(None);
+    backdrop::end_live(window);
+    update_desktop();
     unsafe { InvalidateRect(window, null(), 0) };
     unsafe { ReleaseCapture() };
     if let Some(index) = widget_index(window) {

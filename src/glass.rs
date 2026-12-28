@@ -126,67 +126,81 @@ pub fn render(background: &[u32], w: usize, h: usize, pad: usize, g: Glass) -> V
     let z = g.z_radius.max(1.0);
     let offset = pad as f32;
 
-    (0..w * h)
-        .map(|i| {
-            let (px, py) = ((i % w) as f32, (i / w) as f32);
-            let (x, y) = (px + 0.5 - hw, py + 0.5 - hh);
-            let distance = sdf(x, y, hw, hh, r);
-            let inside = (-distance).max(0.0);
-            let height = |x, y| bevel(-sdf(x, y, hw, hh, r), z);
-            let gx = (height(x + 2.0, y) - height(x - 2.0, y)) / 4.0;
-            let gy = (height(x, y + 2.0) - height(x, y - 2.0)) / 4.0;
-            let n = normalize([-gx, -gy, 1.0]);
-            let edge = 1.0 - smoothstep(0.0, hw.min(hh) * 0.35, inside);
-            let depth = smoothstep(0.0, z, inside);
+    let shade = |i: usize| -> u32 {
+        let (px, py) = ((i % w) as f32, (i / w) as f32);
+        let (x, y) = (px + 0.5 - hw, py + 0.5 - hh);
+        let distance = sdf(x, y, hw, hh, r);
+        let inside = (-distance).max(0.0);
+        let height = |x, y| bevel(-sdf(x, y, hw, hh, r), z);
+        let gx = (height(x + 2.0, y) - height(x - 2.0, y)) / 4.0;
+        let gy = (height(x, y + 2.0) - height(x, y - 2.0)) / 4.0;
+        let n = normalize([-gx, -gy, 1.0]);
+        let edge = 1.0 - smoothstep(0.0, hw.min(hh) * 0.35, inside);
+        let depth = smoothstep(0.0, z, inside);
 
-            // Refraction: bend the sample position, pulling toward the centre
-            let thick = bevel(inside, z) / z;
-            let bend = (1.0 / 3.0) * (2.0 + thick * 0.5) * g.refraction * 30.0;
-            let pull = g.refraction * 4.0 * depth;
-            let sx = px + gx * bend - x / hw * pull;
-            let sy = py + gy * bend - y / hh * pull;
+        // Refraction: bend the sample position, pulling toward the centre
+        let thick = bevel(inside, z) / z;
+        let bend = (1.0 / 3.0) * (2.0 + thick * 0.5) * g.refraction * 30.0;
+        let pull = g.refraction * 4.0 * depth;
+        let sx = px + gx * bend - x / hw * pull;
+        let sy = py + gy * bend - y / hh * pull;
 
-            // Chromatic aberration: red and blue sample on opposite sides
-            let ca = g.chroma * 36.0 * (edge * 0.7 + 0.3);
-            let mix_at = |dir: f32| {
-                let (x, y) = (sx + n[0] * ca * dir, sy + n[1] * ca * dir);
-                let sharp = sample(background, bw, bh, x + offset, y + offset);
-                let soft = sample(&blurred, bw, bh, x + offset, y + offset);
-                let m = 1.0 - edge * 0.15;
-                [0, 1, 2].map(|k| sharp[k] + (soft[k] - sharp[k]) * m)
-            };
-            let mut col = [mix_at(1.0)[0], mix_at(0.0)[1], mix_at(-1.0)[2]];
+        // Chromatic aberration: red and blue sample on opposite sides
+        let ca = g.chroma * 36.0 * (edge * 0.7 + 0.3);
+        let mix_at = |dir: f32| {
+            let (x, y) = (sx + n[0] * ca * dir, sy + n[1] * ca * dir);
+            let sharp = sample(background, bw, bh, x + offset, y + offset);
+            let soft = sample(&blurred, bw, bh, x + offset, y + offset);
+            let m = 1.0 - edge * 0.15;
+            [0, 1, 2].map(|k| sharp[k] + (soft[k] - sharp[k]) * m)
+        };
+        let mut col = [mix_at(1.0)[0], mix_at(0.0)[1], mix_at(-1.0)[2]];
 
-            col = col.map(|c| c * (1.0 + g.brightness));
-            let lum = col[0] * 0.299 + col[1] * 0.587 + col[2] * 0.114;
-            col = col.map(|c| lum + (c - lum) * (1.0 + g.saturation));
-            let cool = [0.92, 0.95, 1.05];
-            for k in 0..3 {
-                col[k] *= 1.0 + (cool[k] - 1.0) * g.tint;
-                col[k] *= 1.0 + 0.06 * depth;
-            }
+        col = col.map(|c| c * (1.0 + g.brightness));
+        let lum = col[0] * 0.299 + col[1] * 0.587 + col[2] * 0.114;
+        col = col.map(|c| lum + (c - lum) * (1.0 + g.saturation));
+        let cool = [0.92, 0.95, 1.05];
+        for k in 0..3 {
+            col[k] *= 1.0 + (cool[k] - 1.0) * g.tint;
+            col[k] *= 1.0 + 0.06 * depth;
+        }
 
-            // Lighting
-            let fres = (1.0 - n[2].abs()).powi(4) * g.fresnel;
-            let half = |l| {
-                let l: [f32; 3] = normalize(l);
-                normalize([l[0], l[1], l[2] + 1.0])
-            };
-            let spec = (dot(n, half([0.4, 0.7, 1.0])).max(0.0).powi(90)
-                + dot(n, half([-0.3, -0.5, 1.0])).max(0.0).powi(50) * 0.3
-                + dot(n, normalize([0.1, 0.3, 1.0])).max(0.0).powi(6) * 0.1
-                + dot(n, half([0.0, 0.9, 0.4])).max(0.0).powi(120) * 0.6)
-                * g.specular;
-            let stroke = smoothstep(-2.5, -1.5, distance)
-                * (1.0 - smoothstep(-1.0, 0.0, distance))
-                * (0.4 + 0.6 * (0.5 - 0.5 * y / hh));
-            let glow = edge * 0.22 + (1.0 - smoothstep(0.0, 5.0, inside)) * 0.15;
-            let light =
-                spec + (glow + stroke * 0.55) * g.edge_highlight + (n[1] * 0.5 + 0.5) * fres * 0.08;
-            col = col.map(|c| c + light);
-            col = col.map(|c| c + (1.0 - c) * fres * 0.2);
+        // Lighting
+        let fres = (1.0 - n[2].abs()).powi(4) * g.fresnel;
+        let half = |l| {
+            let l: [f32; 3] = normalize(l);
+            normalize([l[0], l[1], l[2] + 1.0])
+        };
+        let spec = (dot(n, half([0.4, 0.7, 1.0])).max(0.0).powi(90)
+            + dot(n, half([-0.3, -0.5, 1.0])).max(0.0).powi(50) * 0.3
+            + dot(n, normalize([0.1, 0.3, 1.0])).max(0.0).powi(6) * 0.1
+            + dot(n, half([0.0, 0.9, 0.4])).max(0.0).powi(120) * 0.6)
+            * g.specular;
+        let stroke = smoothstep(-2.5, -1.5, distance)
+            * (1.0 - smoothstep(-1.0, 0.0, distance))
+            * (0.4 + 0.6 * (0.5 - 0.5 * y / hh));
+        let glow = edge * 0.22 + (1.0 - smoothstep(0.0, 5.0, inside)) * 0.15;
+        let light =
+            spec + (glow + stroke * 0.55) * g.edge_highlight + (n[1] * 0.5 + 0.5) * fres * 0.08;
+        col = col.map(|c| c + light);
+        col = col.map(|c| c + (1.0 - c) * fres * 0.2);
 
-            pack(col)
-        })
-        .collect()
+        pack(col)
+    };
+
+    // Share the rows between CPU cores so live dragging stays smooth.
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let rows = h.div_ceil(cores);
+    let mut out = vec![0; w * h];
+    std::thread::scope(|scope| {
+        for (band, chunk) in out.chunks_mut(rows * w).enumerate() {
+            let shade = &shade;
+            scope.spawn(move || {
+                for (i, pixel) in chunk.iter_mut().enumerate() {
+                    *pixel = shade(band * rows * w + i);
+                }
+            });
+        }
+    });
+    out
 }

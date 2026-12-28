@@ -6,11 +6,20 @@ Native desktop widgets for Windows. Arrange world clocks, a Lagos date tile, Now
 
 **Download the EXE:** <https://github.com/neomemb/win-widget/releases>
 
-[Download the Windows beta][latest release] · [Speed test](#speed-test-widget) · [Liquid glass](#liquid-glass) · [Speed test validation](TEST.md) · [Report a bug][issues] · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)
+[Download the Windows beta][latest release] · [Demo](#demo) · [Speed test](#speed-test-widget) · [Liquid glass](#liquid-glass) · [Speed test validation](TEST.md) · [Report a bug][issues] · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ![DeskTiles Speed test widget showing Download 18.8 Mbps, Upload 13.7 Mbps, Latency 198 ms, Jitter 25 ms, and a last-tested time](image_2.bmp)
 
 *Illustration of the clock, Internet speed and System tiles using sample readings.*
+
+## Demo
+
+<video controls muted loop playsinline preload="metadata" poster="docs/images/layout-preview.png" width="100%">
+  <source src="docs/images/desktiles-demo.mp4" type="video/mp4">
+  Your browser cannot play this video. <a href="docs/images/desktiles-demo.mp4">Download the DeskTiles demo video</a>.
+</video>
+
+*Watch DeskTiles in action: liquid glass desktop widgets and the Layout page. If your viewer does not play the video, open [desktiles-demo.mp4](docs/images/desktiles-demo.mp4) or see the [layout preview still](docs/images/layout-preview.png).*
 
 ## Features
 
@@ -27,8 +36,8 @@ Native desktop widgets for Windows. Arrange world clocks, a Lagos date tile, Now
 
 ## Speed test widget
 
-<!--![DeskTiles Speed test widget showing Download 18.8 Mbps, Upload 13.7 Mbps, Latency 198 ms, Jitter 25 ms, and a last-tested time](docs/images/speed-test-tile.png)-->
-![DeskTiles Speed test widget showing Download 18.8 Mbps, Upload 13.7 Mbps, Latency 198 ms, Jitter 25 ms, and a last-tested time](image_2.bmp)
+![DeskTiles Speed test widget showing Download 18.8 Mbps, Upload 13.7 Mbps, Latency 198 ms, Jitter 25 ms, and a last-tested time](docs/images/speed-test-tile.png)
+
 The Speed test widget measures download and upload throughput in Mbps along with latency and jitter in milliseconds using Cloudflare's public speed-test endpoints. It is hidden by default.
 
 ### Using it
@@ -103,17 +112,19 @@ A theme colour is mixed over the glass for readability: 8% in dark mode and 45% 
 1. `src/backdrop.rs` reads each monitor's wallpaper and applies the Windows fit mode (Fill, Fit, Stretch, Tile, Center or Span).
 2. It crops the area behind a tile, plus a margin so the glass can bend its surroundings.
 3. `src/glass.rs` calculates refraction, blur and lighting.
-4. Each tile's image is cached and rebuilt when the tile's position or size, the theme or the wallpaper changes. While dragging, the previous image is reused.
+4. While you drag a tile, it rises above other windows and redraws from the live screen about 30 times a second, so it refracts apps, icons and video. It returns to the desktop level when released. At 150% scaling and above, live frames are rendered at half resolution. This needs Windows 10 version 2004 or later, and the dragged tile does not appear in screenshots.
 
-The app checks for wallpaper changes about every 3 seconds. The image is processed locally.
+At rest, each tile's image is cached and rebuilt when the tile's position or size, the theme or the wallpaper changes.
+
+Desktop icons are captured from the desktop window with `PrintWindow` and laid over the wallpaper, so a tile dropped on an icon refracts it. The app checks the wallpaper and icons about once a second. All images are processed locally and are not saved.
 
 ### Performance and memory
 
-Rendering uses CPU time only when an image is rebuilt. Each monitor's wallpaper is also held in memory at 4 bytes per pixel: about 8 MB at 1080p and 33 MB at 4K, with higher temporary use while loading. It stays loaded even when another style is selected. Very large wallpapers in Center or Tile mode are not yet size-limited.
+Rendering uses CPU time when a tile image is rebuilt, and the desktop is captured about once a second. Each monitor's wallpaper is also held in memory in several copies at 4 bytes per pixel: each copy is about 8 MB at 1080p and 33 MB at 4K, and up to about four exist at once. It stays loaded even when another style is selected. Very large wallpapers in Center or Tile mode are not yet size-limited.
 
 ### Limitations
 
-- Only the wallpaper is refracted. Desktop icons, other windows and animated wallpapers do not show through.
+- Only the wallpaper and desktop icons are refracted. A resting tile stays behind app windows; live refraction of apps applies only while dragging.
 - Corner edges are clipped without anti-aliasing and may look slightly jagged.
 - Drop shadow, noise distortion, dome mode and button press effects from the original library are not included.
 - Icon boxes, buttons and the album art placeholder remain solid.
@@ -180,7 +191,7 @@ The current app is native Win32. [Architecture and Windows shell research](RESEA
 
 ![DeskTiles layout illustration with five desktop widgets and time zone controls](docs/images/layout-preview.png)
 
-*Illustration of the Layout page.*
+*Illustration of the Layout page. Watch the [demo video](#demo) for a walkthrough.*
 
 Serve the repository root with a local static server to try [the early manager prototype](index.html) and [desktop simulation](desktop.html). Media controls and Show Desktop are simulated in these pages.
 
@@ -188,7 +199,7 @@ Serve the repository root with a local static server to try [the early manager p
 
 ## Beta status
 
-Hands-on Windows validation is still needed for mixed-DPI dragging, Show Desktop, Explorer restart recovery, and live media controls. Liquid glass also needs testing across wallpaper fit modes, multiple monitors and display scaling levels. Public signed setup, live background blur of windows and icons, and local MCP controls remain pending. Beta 2 (`v1.0.0-beta.2`) is the first published portable build that includes liquid glass; you can also [build from source](#build-from-source).
+Hands-on Windows validation is still needed for mixed-DPI dragging, Show Desktop, Explorer restart recovery, and live media controls. Liquid glass also needs testing across wallpaper fit modes, multiple monitors and display scaling levels. Public signed setup, live background blur of windows, and local MCP controls remain pending. Beta 2 (`v1.0.0-beta.2`) is the first published portable build that includes liquid glass; you can also [build from source](#build-from-source).
 
 ## Acknowledgements
 

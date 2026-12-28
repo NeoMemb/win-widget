@@ -20,11 +20,14 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::{PCWSTR, PWSTR, Result};
 use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Storage::Xps::PrintWindow;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetShellWindow, GetWindowRect, IsHungAppWindow,
+    FindWindowExW, GetShellWindow, GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST, IsHungAppWindow,
+    KillTimer, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetTimer, SetWindowDisplayAffinity,
+    SetWindowPos, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
 };
 
 use crate::{appearance, glass};
@@ -52,6 +55,89 @@ thread_local! {
     static SCREENS: RefCell<Vec<Screen>> = const { RefCell::new(Vec::new()) };
     static CACHE: RefCell<HashMap<usize, (Key, Vec<u32>)>> = RefCell::new(HashMap::new());
     static GENERATION: Cell<u64> = const { Cell::new(0) };
+    static LIVE: Cell<usize> = const { Cell::new(0) }; // window being dragged
+}
+
+/// Timer that redraws the dragged tile.
+pub const LIVE_TIMER: usize = 0x6c67;
+
+/// Lifts a tile above all windows and redraws it from the live screen. Does
+/// nothing if Windows cannot hide the tile from capture, because the glass would
+/// then refract itself.
+pub fn start_live(window: HWND) {
+    unsafe {
+        if SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) == 0 {
+            return;
+        }
+        LIVE.set(window as usize);
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, flags);
+        DwmFlush(); // let the exclusion take effect before the first capture
+        SetTimer(window, LIVE_TIMER, 33, None);
+        InvalidateRect(window, null(), 0);
+    }
+}
+
+/// Ends live mode. The caller then restores the desktop z-order.
+pub fn end_live(window: HWND) {
+    if LIVE.get() != window as usize {
+        return;
+    }
+    LIVE.set(0);
+    CACHE.with_borrow_mut(|cache| cache.remove(&(window as usize)));
+    unsafe {
+        KillTimer(window, LIVE_TIMER);
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+        SetWindowDisplayAffinity(window, WDA_NONE);
+        InvalidateRect(window, null(), 0);
+    }
+}
+
+/// Copies the screen around `bounds` into a buffer shrunk by `shrink`.
+fn capture(bounds: &RECT, pad: usize, shrink: usize, bw: usize, bh: usize) -> Option<Vec<u32>> {
+    let info = bitmap_info(bw as i32, bh as i32);
+    unsafe {
+        let screen = GetDC(null_mut());
+        let dc = CreateCompatibleDC(screen);
+        let mut bits = null_mut();
+        let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        let mut pixels = None;
+        if !screen.is_null() && !dc.is_null() && !bitmap.is_null() {
+            let old = SelectObject(dc, bitmap);
+            SetStretchBltMode(dc, HALFTONE);
+            let pad = (pad * shrink) as i32;
+            if StretchBlt(
+                dc,
+                0,
+                0,
+                bw as i32,
+                bh as i32,
+                screen,
+                bounds.left - pad,
+                bounds.top - pad,
+                (bw * shrink) as i32,
+                (bh * shrink) as i32,
+                SRCCOPY,
+            ) != 0
+            {
+                GdiFlush();
+                let data = std::slice::from_raw_parts(bits.cast::<u32>(), bw * bh);
+                pixels = Some(data.iter().map(|p| p & 0x00ff_ffff).collect());
+            }
+            SelectObject(dc, old);
+        }
+        if !bitmap.is_null() {
+            DeleteObject(bitmap);
+        }
+        if !dc.is_null() {
+            DeleteDC(dc);
+        }
+        if !screen.is_null() {
+            ReleaseDC(null_mut(), screen);
+        }
+        pixels
+    }
 }
 
 /// Starts the worker that watches the wallpaper.
@@ -363,14 +449,16 @@ fn crop(bounds: &RECT, w: usize, h: usize, pad: usize) -> Option<Vec<u32>> {
     })
 }
 
-fn render(bounds: &RECT, w: usize, h: usize, dpi: u32) -> Option<Vec<u32>> {
+fn pad_for(scale: f32) -> usize {
+    (96.0 * scale).round() as usize
+}
+
+fn render(background: &[u32], w: usize, h: usize, scale: f32) -> Vec<u32> {
     let look = appearance::current();
-    let scale = dpi as f32 / 96.0;
-    let pad = (96.0 * scale).round() as usize;
-    let background = crop(bounds, w, h, pad)?;
+    let pad = pad_for(scale);
     let base = glass::Glass::default();
     let mut pixels = glass::render(
-        &background,
+        background,
         w,
         h,
         pad,
@@ -397,7 +485,7 @@ fn render(bounds: &RECT, w: usize, h: usize, dpi: u32) -> Option<Vec<u32>> {
         }
         *pixel = out;
     }
-    Some(pixels)
+    pixels
 }
 
 /// Draws the glass background. Returns false if no wallpaper is available yet.
@@ -406,6 +494,37 @@ pub fn paint(window: HWND, dc: HDC, rect: RECT, dragging: bool) -> bool {
     let mut bounds = RECT::default();
     if w == 0 || h == 0 || unsafe { GetWindowRect(window, &mut bounds) } == 0 {
         return false;
+    }
+    let dpi = unsafe { GetDpiForWindow(window) }.max(96);
+    let scale = dpi as f32 / 96.0;
+    if LIVE.get() == window as usize {
+        // Half resolution on high-DPI screens keeps each frame quick.
+        let shrink = if dpi >= 144 { 2 } else { 1 };
+        let (sw, sh) = (w.div_ceil(shrink), h.div_ceil(shrink));
+        let scale = scale / shrink as f32;
+        let pad = pad_for(scale);
+        if let Some(background) = capture(&bounds, pad, shrink, sw + 2 * pad, sh + 2 * pad) {
+            let pixels = render(&background, sw, sh, scale);
+            let info = bitmap_info(sw as i32, sh as i32);
+            unsafe {
+                SetStretchBltMode(dc, HALFTONE);
+                return StretchDIBits(
+                    dc,
+                    0,
+                    0,
+                    (sw * shrink) as i32,
+                    (sh * shrink) as i32,
+                    0,
+                    0,
+                    sw as i32,
+                    sh as i32,
+                    pixels.as_ptr().cast(),
+                    &info,
+                    DIB_RGB_COLORS,
+                    SRCCOPY,
+                ) != 0;
+            }
+        }
     }
     let key = (
         bounds.left,
@@ -422,10 +541,11 @@ pub fn paint(window: HWND, dc: HDC, rect: RECT, dragging: bool) -> bool {
             .get(&id)
             .is_some_and(|(old, pixels)| *old == key || (dragging && pixels.len() == w * h));
         if !fresh {
-            let dpi = unsafe { GetDpiForWindow(window) }.max(96);
-            let Some(pixels) = render(&bounds, w, h, dpi) else {
+            let pad = pad_for(scale);
+            let Some(background) = crop(&bounds, w, h, pad) else {
                 return false;
             };
+            let pixels = render(&background, w, h, scale);
             cache.insert(id, (key, pixels));
         }
         let pixels = &cache[&id].1;
