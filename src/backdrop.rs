@@ -1,7 +1,8 @@
-//! Loads the desktop wallpaper and draws the liquid glass patch behind each tile.
+//! Loads the desktop wallpaper and icons, and draws the liquid glass patch behind each tile.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ptr::{null, null_mut};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, SystemTime};
 
@@ -20,8 +21,11 @@ use windows::Win32::UI::Shell::{
 use windows::core::{PCWSTR, PWSTR, Result};
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::Storage::Xps::PrintWindow;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
-use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, GetShellWindow, GetWindowRect, IsHungAppWindow,
+};
 
 use crate::{appearance, glass};
 
@@ -35,6 +39,7 @@ struct Source {
     color: u32, // 0x00RRGGBB
 }
 
+#[derive(Clone, PartialEq)]
 struct Screen {
     area: [i32; 4],
     pixels: Vec<u32>,
@@ -76,18 +81,124 @@ fn watch(sender: Sender<Vec<Screen>>) {
         return;
     }
     let mut previous = Vec::new();
+    let mut wallpaper = Vec::new();
+    let mut sent = Vec::new();
     loop {
         // On failure keep the last good image and try again later.
         if let Ok(sources) = sources()
             && sources != previous
             && let Ok(screens) = compose(&sources)
         {
-            if sender.send(screens).is_err() {
-                return;
-            }
+            wallpaper = screens;
             previous = sources;
         }
-        std::thread::sleep(Duration::from_secs(3));
+        if !wallpaper.is_empty() {
+            let mut scene = wallpaper.clone();
+            add_desktop_icons(&mut scene);
+            // Redraw the tiles only when something visibly changed.
+            if scene != sent {
+                sent = scene.clone();
+                if sender.send(scene).is_err() {
+                    return;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// The top-level window that holds the desktop icons: Progman, or a WorkerW.
+fn icon_host() -> Option<HWND> {
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+    let view = wide("SHELLDLL_DefView");
+    let worker = wide("WorkerW");
+    let has_view = |window: HWND| unsafe {
+        !FindWindowExW(window, null_mut(), view.as_ptr(), null()).is_null()
+    };
+    let shell = unsafe { GetShellWindow() };
+    if !shell.is_null() && has_view(shell) {
+        return Some(shell);
+    }
+    let mut window = null_mut();
+    loop {
+        window = unsafe { FindWindowExW(null_mut(), window, worker.as_ptr(), null()) };
+        if window.is_null() {
+            return None;
+        }
+        if has_view(window) {
+            return Some(window);
+        }
+    }
+}
+
+/// Renders the desktop window, including its icons, and lays it over the
+/// wallpaper. Other apps and our own tiles are separate windows, so are excluded.
+fn add_desktop_icons(screens: &mut [Screen]) {
+    const RENDER_FULL_CONTENT: u32 = 2;
+    let Some(host) = icon_host() else {
+        return;
+    };
+    let mut bounds = RECT::default();
+    if unsafe { IsHungAppWindow(host) != 0 || GetWindowRect(host, &mut bounds) == 0 } {
+        return;
+    }
+    let (w, h) = (bounds.right - bounds.left, bounds.bottom - bounds.top);
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let info = bitmap_info(w, h);
+    unsafe {
+        let dc = CreateCompatibleDC(null_mut());
+        if dc.is_null() {
+            return;
+        }
+        let mut bits = null_mut();
+        let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if !bitmap.is_null() {
+            let old = SelectObject(dc, bitmap);
+            if PrintWindow(host, dc, RENDER_FULL_CONTENT) != 0 {
+                GdiFlush();
+                let captured =
+                    std::slice::from_raw_parts(bits.cast::<u32>(), w as usize * h as usize);
+                for screen in screens {
+                    overlay(screen, captured, &bounds);
+                }
+            }
+            SelectObject(dc, old);
+            DeleteObject(bitmap);
+        }
+        DeleteDC(dc);
+    }
+}
+
+/// Copies captured pixels onto a monitor image. Pure black means "nothing was
+/// drawn here", so the wallpaper underneath is kept.
+fn overlay(screen: &mut Screen, captured: &[u32], bounds: &RECT) {
+    let [left, top, right, bottom] = screen.area;
+    let width = right - left;
+    for y in top.max(bounds.top)..bottom.min(bounds.bottom) {
+        for x in left.max(bounds.left)..right.min(bounds.right) {
+            let from = (y - bounds.top) * (bounds.right - bounds.left) + (x - bounds.left);
+            let pixel = captured[from as usize] & 0x00ff_ffff;
+            if pixel != 0 {
+                screen.pixels[((y - top) * width + (x - left)) as usize] = pixel;
+            }
+        }
+    }
+}
+
+/// A 32-bit, top-down bitmap description.
+fn bitmap_info(width: i32, height: i32) -> BITMAPINFO {
+    BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
     }
 }
 
@@ -318,17 +429,7 @@ pub fn paint(window: HWND, dc: HDC, rect: RECT, dragging: bool) -> bool {
             cache.insert(id, (key, pixels));
         }
         let pixels = &cache[&id].1;
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: rect.right,
-                biHeight: -rect.bottom, // top-down rows
-                biPlanes: 1,
-                biBitCount: 32,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
+        let info = bitmap_info(rect.right, rect.bottom);
         unsafe {
             SetDIBitsToDevice(
                 dc,

@@ -10,7 +10,7 @@ To compare an EXE with its release build, calculate its hash and compare it with
 Get-FileHash .\desktiles.exe -Algorithm SHA256
 ```
 
-For Beta 2 (`v1.0.0-beta.2`), available from the [neomemb/win-widget Releases page](https://github.com/neomemb/win-widget/releases), the verified EXE hash is `1F423E06BBE0B68B89DA0FE1FB6F39C0ACD7F498071A86EA52A87703C1AF3CC8`. This checks that your file matches the published build.
+For Beta 1 (`v1.0.0-beta.1`), available from the [neomemb/win-widget Releases page](https://github.com/neomemb/win-widget/releases), the verified EXE hash is `BDBD3A2578B7DC072759EFDCD35CB0068507BA3FA764508C2415430CAAD86002`. This checks that your file matches the published build.
 
 ## Build a test installer on Windows
 
