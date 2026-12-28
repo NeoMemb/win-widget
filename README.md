@@ -1,6 +1,6 @@
 # DeskTiles
 
-Native desktop widgets for Windows. Arrange world clocks, a Lagos date tile, Now Playing, system gauges, and a live Internet speed test in a resizable manager, then leave the tiles on your desktop.
+Native desktop widgets for Windows. Arrange world clocks, a Lagos date tile, Now Playing, system gauges, and a live Internet speed test in a resizable manager, then leave the tiles on your desktop. The Glass appearance renders each tile as liquid glass that bends and blurs your wallpaper.
 
 **Actual author:** <https://github.com/abuAbdur-rahman/win-widget/> (the original DeskTiles project and author)
 
@@ -8,7 +8,7 @@ Native desktop widgets for Windows. Arrange world clocks, a Lagos date tile, Now
 
 [Download the Windows beta][latest release] · [Speed test validation](TEST.md) · [Report a bug][issues] · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-![DeskTiles design preview showing Lagos and Toronto clocks alongside circular CPU, RAM, and disk gauges](docs/images/widget-preview.png) ![DeskTiles design showing the internet speed test](image.bmp)
+![DeskTiles design preview showing Lagos and Toronto clocks alongside circular CPU, RAM, and disk gauges DeskTiles design showing the internet speed test](image_1.bmp)
 
 *Illustration of the clock, Internet speed and System tiles using sample readings.*
 
@@ -22,12 +22,13 @@ Native desktop widgets for Windows. Arrange world clocks, a Lagos date tile, Now
 | System | Circular gauges for CPU, physical memory, and system disk usage. |
 | Speed test | Live download, upload, latency, and jitter check against Cloudflare, with Start, Stop, and Retry. Enable it in **Desktop**. It tests once per app session when first shown and keeps the last completed result. A run can use a lot of data: about 125 MB in each direction at 100 Mbps. |
 | Layout | Preview visible widgets, unlock the layout, and drag them into place. Visibility, positions, and clock cities are saved. |
-| Appearance | Light and dark themes with three widget transparency presets. |
+| Appearance | Light, dark and liquid-glass themes with three widget transparency presets. |
 | Updates | Discover newer releases and open the release page for portable builds. In-app installation requires signed update assets and a build that includes the verification key. |
 
 ## Speed test widget
 
 ![DeskTiles Speed test widget showing Download 18.8 Mbps, Upload 13.7 Mbps, Latency 198 ms, Jitter 25 ms, and a last-tested time](docs/images/speed-test-tile.png)
+![Liquid glass theme](image.png)
 
 The Speed test widget measures download and upload throughput in Mbps along with latency and jitter in milliseconds using Cloudflare's public speed-test endpoints. It is hidden by default.
 

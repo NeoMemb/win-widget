@@ -375,7 +375,14 @@ fn round_window(window: HWND) {
     unsafe {
         let mut bounds = RECT::default();
         GetClientRect(window, &mut bounds);
-        let diameter = 32 * GetDpiForWindow(window).max(96) as i32 / 96;
+        // Clip the corners so the real desktop shows there. Liquid glass uses a
+        // 40 px radius (80 px diameter), matching `glass::Glass::default`.
+        let base = if liquid_glass() && backdrop::ready() {
+            80
+        } else {
+            32
+        };
+        let diameter = base * GetDpiForWindow(window).max(96) as i32 / 96;
         let region = CreateRoundRectRgn(
             0,
             0,
@@ -556,8 +563,9 @@ fn paint_widget(window: HWND) {
         let scale = |pixels| pixels * dpi / 96;
         let index = widget_index(window).unwrap_or(0);
         let accent = palette.accent[index];
+        // The glass has its own edge, so only the classic style gets the top line.
         let rim = CreateSolidBrush(palette.edge);
-        if !rim.is_null() {
+        if !rim.is_null() && !(liquid_glass() && backdrop::ready()) {
             FrameRect(
                 dc,
                 &RECT {
@@ -568,6 +576,8 @@ fn paint_widget(window: HWND) {
                 },
                 rim,
             );
+        }
+        if !rim.is_null() {
             DeleteObject(rim);
         }
         if HOVERED.get() == window {
@@ -925,6 +935,7 @@ fn refresh_appearance() {
                 appearance::current().opacity
             };
             SetLayeredWindowAttributes(window, 0, alpha, LWA_ALPHA);
+            round_window(window);
             InvalidateRect(window, null(), 0);
         }
     }

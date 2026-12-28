@@ -4,7 +4,6 @@
 
 config.bat
 node_modules
+.vscode/
 todo-list.md
 MY-PLAN.md
-
-.vscode/

@@ -225,8 +225,8 @@ fn screen(source: &Source, all: [i32; 4]) -> Result<Screen> {
     Ok(Screen { area, pixels })
 }
 
-/// Copies the wallpaper behind `bounds` (screen coordinates).
-fn crop(bounds: &RECT, w: usize, h: usize) -> Option<Vec<u32>> {
+/// Copies the wallpaper behind `bounds` (screen coordinates), plus `pad` pixels around it.
+fn crop(bounds: &RECT, w: usize, h: usize, pad: usize) -> Option<Vec<u32>> {
     SCREENS.with_borrow(|screens| {
         let (cx, cy) = (
             (bounds.left + bounds.right) / 2,
@@ -238,11 +238,13 @@ fn crop(bounds: &RECT, w: usize, h: usize) -> Option<Vec<u32>> {
             .or_else(|| screens.first())?;
         let [left, top, right, bottom] = screen.area;
         let width = (right - left).max(1);
+        let (w, h, pad) = (w + 2 * pad, h + 2 * pad, pad as i32);
         Some(
             (0..w * h)
                 .map(|i| {
-                    let x = (bounds.left - left + (i % w) as i32).clamp(0, width - 1);
-                    let y = (bounds.top - top + (i / w) as i32).clamp(0, (bottom - top - 1).max(0));
+                    let x = (bounds.left - left - pad + (i % w) as i32).clamp(0, width - 1);
+                    let y = (bounds.top - top - pad + (i / w) as i32)
+                        .clamp(0, (bottom - top - 1).max(0));
                     screen.pixels[(y * width + x) as usize]
                 })
                 .collect(),
@@ -251,14 +253,16 @@ fn crop(bounds: &RECT, w: usize, h: usize) -> Option<Vec<u32>> {
 }
 
 fn render(bounds: &RECT, w: usize, h: usize, dpi: u32) -> Option<Vec<u32>> {
-    let background = crop(bounds, w, h)?;
     let look = appearance::current();
     let scale = dpi as f32 / 96.0;
+    let pad = (40.0 * scale).round() as usize;
+    let background = crop(bounds, w, h, pad)?;
     let base = glass::Glass::default();
     let mut pixels = glass::render(
         &background,
         w,
         h,
+        pad,
         glass::Glass {
             radius: base.radius * scale,
             z_radius: base.z_radius * scale,
@@ -273,7 +277,7 @@ fn render(bounds: &RECT, w: usize, h: usize, dpi: u32) -> Option<Vec<u32>> {
         (surface >> 8) & 0xff,
         (surface >> 16) & 0xff,
     ];
-    let amount = if look.light { 60 } else { 40 }; // percent
+    let amount = if look.light { 45 } else { 8 }; // percent
     for pixel in &mut pixels {
         let mut out = 0;
         for (n, shift) in [16, 8, 0].into_iter().enumerate() {

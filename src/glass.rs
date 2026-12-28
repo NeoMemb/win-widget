@@ -19,17 +19,17 @@ pub struct Glass {
 impl Default for Glass {
     fn default() -> Self {
         Self {
-            radius: 16.0,
-            z_radius: 24.0,
+            radius: 40.0,
+            z_radius: 40.0,
             refraction: 0.69,
             chroma: 0.05,
-            edge_highlight: 0.3,
-            specular: 0.2,
+            edge_highlight: 0.05,
+            specular: 0.0,
             fresnel: 1.0,
-            brightness: -0.15,
+            brightness: 0.0,
             saturation: 0.0,
             tint: 0.0,
-            blur_px: 4,
+            blur_px: 3,
         }
     }
 }
@@ -106,13 +106,16 @@ fn blur(img: &[u32], w: usize, h: usize, radius: usize) -> Vec<u32> {
     pass(&pass(img, h, w, w, 1), w, h, 1, w)
 }
 
-/// `background` is the w*h patch of wallpaper directly behind the tile.
-pub fn render(background: &[u32], w: usize, h: usize, g: Glass) -> Vec<u32> {
-    assert!(w > 0 && h > 0 && background.len() == w * h);
-    let blurred = blur(&blur(background, w, h, g.blur_px), w, h, g.blur_px);
+/// `background` is the wallpaper behind the tile plus `pad` extra pixels on every
+/// side, so refraction can sample the surroundings. Returns the w*h tile.
+pub fn render(background: &[u32], w: usize, h: usize, pad: usize, g: Glass) -> Vec<u32> {
+    let (bw, bh) = (w + 2 * pad, h + 2 * pad);
+    assert!(w > 0 && h > 0 && background.len() == bw * bh);
+    let blurred = blur(&blur(background, bw, bh, g.blur_px), bw, bh, g.blur_px);
     let (hw, hh) = (w as f32 / 2.0, h as f32 / 2.0);
     let r = g.radius.min(hw).min(hh);
     let z = g.z_radius.max(1.0);
+    let offset = pad as f32;
 
     (0..w * h)
         .map(|i| {
@@ -138,8 +141,8 @@ pub fn render(background: &[u32], w: usize, h: usize, g: Glass) -> Vec<u32> {
             let ca = g.chroma * 36.0 * (edge * 0.7 + 0.3);
             let mix_at = |dir: f32| {
                 let (x, y) = (sx + n[0] * ca * dir, sy + n[1] * ca * dir);
-                let sharp = sample(background, w, h, x, y);
-                let soft = sample(&blurred, w, h, x, y);
+                let sharp = sample(background, bw, bh, x + offset, y + offset);
+                let soft = sample(&blurred, bw, bh, x + offset, y + offset);
                 let m = 1.0 - edge * 0.15;
                 [0, 1, 2].map(|k| sharp[k] + (soft[k] - sharp[k]) * m)
             };
