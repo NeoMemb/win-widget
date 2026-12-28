@@ -188,7 +188,7 @@ Serve the repository root with a local static server to try [the early manager p
 
 ## Beta status
 
-Hands-on Windows validation is still needed for mixed-DPI dragging, Show Desktop, Explorer restart recovery, and live media controls. Liquid glass also needs testing across wallpaper fit modes, multiple monitors and display scaling levels. Public signed setup, live background blur of windows and icons, and local MCP controls remain pending. Published downloads include liquid glass only once a release is built from code that contains it; until then, [build from source](#build-from-source).
+Hands-on Windows validation is still needed for mixed-DPI dragging, Show Desktop, Explorer restart recovery, and live media controls. Liquid glass also needs testing across wallpaper fit modes, multiple monitors and display scaling levels. Public signed setup, live background blur of windows and icons, and local MCP controls remain pending. Beta 2 (`v1.0.0-beta.2`) is the first published portable build that includes liquid glass; you can also [build from source](#build-from-source).
 
 ## Acknowledgements
 

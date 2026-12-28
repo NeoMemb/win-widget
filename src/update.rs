@@ -7,8 +7,7 @@ use minisign_verify::{PublicKey, Signature};
 use semver::Version;
 use serde::Deserialize;
 
-const CHANNEL: &str =
-    "https://api.github.com/repos/neomemb/win-widget/releases?per_page=30";
+const CHANNEL: &str = "https://api.github.com/repos/neomemb/win-widget/releases?per_page=30";
 const INSTALLER: &str = "DeskTiles-Windows-x64-Setup.exe";
 const SIGNATURE: &str = "DeskTiles-Windows-x64-Setup.exe.minisig";
 const PUBLIC_KEY: Option<&str> = option_env!("DESKTILES_UPDATE_PUBLIC_KEY");
